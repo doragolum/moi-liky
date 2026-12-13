@@ -1372,7 +1372,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   else if (ev === 'INITIAL_SESSION' && !booted) { booted = true; boot(session); }
 });
 
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 // ---- тема: light / dark / auto ----
 const THEME_KEY = 'moi-liky-theme';
 const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { return 'light'; } };
@@ -1400,11 +1400,11 @@ if ('serviceWorker' in navigator) {
 
 // ================= ДОГЛЯД (Medicube Booster Pro X2) =================
 const CARE_PRODUCTS = {
-  jelly: { name: 'PDRN Collagen Glow Jelly Serum', short: 'Jelly', brand: 'Medicube', img: 'img/jelly.jpg', how: 'Рясно, щоб апарат легко ковзав' },
-  peptide: { name: 'PDRN Pink Peptide Serum', short: 'Peptide', brand: 'Medicube', img: 'img/peptide.jpg', how: '2–3 піпетки, рясно' },
-  iunik: { name: 'Beta-Glucan Power Moisture Serum', short: 'Beta-Glucan', brand: 'iUNIK', img: 'img/iunik.jpg', how: 'Піпеткою, рясно — заспокоює і зволожує' },
-  mask: { name: 'Centella Watergel Sheet Mask', short: 'маска', brand: 'SKIN1004', img: 'img/mask.jpg', how: 'Накласти маску. Немає маски — зробіть як у понеділок' },
-  bubble: { name: 'PDRN Pink Collagen Bubble Serum', short: 'Bubble', brand: 'Medicube', img: 'img/bubble.jpg', how: 'Струсити, 2–3 натискання, тонко. Є ретинол — без апарата' }
+  jelly: { name: 'PDRN Collagen Glow Jelly Serum', short: 'Jelly', brand: 'Medicube', img: null, tint: '#f7d6e0', how: 'Рясно, щоб апарат легко ковзав' },
+  peptide: { name: 'PDRN Pink Peptide Serum', short: 'Peptide', brand: 'Medicube', img: null, tint: '#f3a9c0', how: '2–3 піпетки, рясно' },
+  iunik: { name: 'Beta-Glucan Power Moisture Serum', short: 'Beta-Glucan', brand: 'iUNIK', img: null, tint: '#bfe3ec', how: 'Піпеткою, рясно — заспокоює і зволожує' },
+  mask: { name: 'Centella Watergel Sheet Mask', short: 'маска', brand: 'SKIN1004', img: null, tint: '#e8dcc4', how: 'Накласти маску. Немає маски — зробіть як у понеділок' },
+  bubble: { name: 'PDRN Pink Collagen Bubble Serum', short: 'Bubble', brand: 'Medicube', img: null, tint: '#f6c1d3', how: 'Струсити, 2–3 натискання, тонко. Є ретинол — без апарата' }
 };
 const CARE_MODES = {
   booster: { name: 'Booster X2', color: '#eb5757', led: 'червоний', freq: '1–3 рази на день · 5–10 хв', how: 'Рясно нанести засіб. Вести від центру обличчя назовні.', move: 'від центру назовні' },
@@ -1497,7 +1497,7 @@ function careStepHtml(s, i, key, ticks) {
   const on = ticks.includes(i);
   const num = `<button class="cnum ${on ? 'on' : ''}" data-a="caretick" data-i="${i}" aria-label="Крок ${i + 1}${on ? ', виконано' : ''}">${on ? ICON_CHECK : i + 1}</button>`;
   if (s.t === 'text') return `<div class="cstep ${on ? 'done' : ''}">${num}<span class="f"><b>${esc(s.title)}</b><small>${esc(s.sub || '')}</small></span></div>`;
-  if (s.t === 'prod') { const p = CARE_PRODUCTS[s.p]; return `<div class="cstep ${on ? 'done' : ''}">${num}<img class="cimg" src="${p.img}" alt="${esc(p.brand + ' ' + p.name)}"><span class="f"><b>${esc(p.name)}</b><small>${esc(p.brand)} · ${esc(p.how)}</small></span></div>`; }
+  if (s.t === 'prod') { const p = CARE_PRODUCTS[s.p]; return `<div class="cstep ${on ? 'done' : ''}">${num}${p.img ? `<img class="cimg" src="${p.img}" alt="${esc(p.brand + ' ' + p.name)}">` : `<span class="cimg" style="background:${p.tint}" aria-hidden="true"></span>`}<span class="f"><b>${esc(p.name)}</b><small>${esc(p.brand)} · ${esc(p.how)}</small></span></div>`; }
   const m = CARE_MODES[s.m]; const run = S.timer && S.timer.key === key && S.timer.i === i;
   const left = run ? Math.max(0, Math.round((S.timer.end - Date.now()) / 1000)) : s.min * 60;
   return `<div class="cdev ${on ? 'done' : ''}">
