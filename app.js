@@ -1372,7 +1372,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   else if (ev === 'INITIAL_SESSION' && !booted) { booted = true; boot(session); }
 });
 
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 // ---- тема: light / dark / auto ----
 const THEME_KEY = 'moi-liky-theme';
 const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { return 'light'; } };
@@ -1400,11 +1400,11 @@ if ('serviceWorker' in navigator) {
 
 // ================= ДОГЛЯД (Medicube Booster Pro X2) =================
 const CARE_PRODUCTS = {
-  jelly: { name: 'PDRN Collagen Glow Jelly Serum', short: 'Jelly', brand: 'Medicube', img: null, tint: '#f7d6e0', how: 'Рясно, щоб апарат легко ковзав' },
-  peptide: { name: 'PDRN Pink Peptide Serum', short: 'Peptide', brand: 'Medicube', img: null, tint: '#f3a9c0', how: '2–3 піпетки, рясно' },
-  iunik: { name: 'Beta-Glucan Power Moisture Serum', short: 'Beta-Glucan', brand: 'iUNIK', img: null, tint: '#bfe3ec', how: 'Піпеткою, рясно — заспокоює і зволожує' },
-  mask: { name: 'Centella Watergel Sheet Mask', short: 'маска', brand: 'SKIN1004', img: null, tint: '#e8dcc4', how: 'Накласти маску. Немає маски — зробіть як у понеділок' },
-  bubble: { name: 'PDRN Pink Collagen Bubble Serum', short: 'Bubble', brand: 'Medicube', img: null, tint: '#f6c1d3', how: 'Струсити, 2–3 натискання, тонко. Є ретинол — без апарата' }
+  jelly: { name: 'PDRN Collagen Glow Jelly Serum', short: 'Jelly', brand: 'Medicube', img: 'img/jelly.png', how: 'Рясно, щоб апарат легко ковзав' },
+  peptide: { name: 'PDRN Pink Peptide Serum', short: 'Peptide', brand: 'Medicube', img: 'img/peptide.png', how: '2–3 піпетки, рясно' },
+  iunik: { name: 'Beta-Glucan Power Moisture Serum', short: 'Beta-Glucan', brand: 'iUNIK', img: 'img/iunik.png', how: 'Піпеткою, рясно — заспокоює і зволожує' },
+  mask: { name: 'Centella Watergel Sheet Mask', short: 'маска', brand: 'SKIN1004', img: 'img/mask.png', how: 'Накласти маску. Немає маски — зробіть як у понеділок' },
+  bubble: { name: 'PDRN Pink Collagen Bubble Serum', short: 'Bubble', brand: 'Medicube', img: 'img/bubble.png', how: 'Струсити, 2–3 натискання, тонко. Є ретинол — без апарата' }
 };
 const CARE_MODES = {
   booster: { name: 'Booster X2', color: '#eb5757', led: 'червоний', freq: '1–3 рази на день · 5–10 хв', how: 'Рясно нанести засіб. Вести від центру обличчя назовні.', move: 'від центру назовні' },

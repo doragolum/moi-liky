@@ -308,7 +308,8 @@ html[data-theme=dark] .err{color:#ff8a7a}
 .cnum{flex:none;width:32px;height:32px;border-radius:50%;border:0;background:var(--accent-soft);color:var(--accent-ink);font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center}
 .cnum.on{background:var(--ok);color:#fff}
 .cnum.lime{background:var(--lime);color:#1f1d2b}.cnum.lime.on{background:var(--ok);color:#fff}
-.cimg{width:46px;height:60px;object-fit:cover;border-radius:10px;flex:none;background:var(--soft)}
+.cimg{width:46px;height:62px;object-fit:contain;flex:none}
+span.cimg{border-radius:10px}
 .cdev{background:var(--plum);color:#fff;border-radius:22px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .cdev.done{opacity:.75}
 .cdh{display:flex;align-items:center;gap:10px}.cdh b{font-size:16px}.cdh small{font-size:12px;color:var(--plum-muted)}
