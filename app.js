@@ -1372,7 +1372,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   else if (ev === 'INITIAL_SESSION' && !booted) { booted = true; boot(session); }
 });
 
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 // ---- тема: light / dark / auto ----
 const THEME_KEY = 'moi-liky-theme';
 const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { return 'light'; } };
@@ -1436,7 +1436,7 @@ function careFace(key, w = 80) {
     <path d="M34 68q6 4 12 0" stroke="#d9a6a6" stroke-width="2" fill="none"/>${inner}</svg>`;
 }
 
-const careStart = () => S.settings?.care_start || '2026-12-13';
+const careStart = () => S.settings?.care_start || '2026-12-12';
 const careWeekN = (day) => Math.floor((parseYmd(day) - parseYmd(careStart())) / 604800000);
 const WASH = { t: 'text', title: 'Вмивання', sub: 'Ваш засіб · тепла вода · промокнути рушником' };
 const CREAM = { t: 'text', title: 'Крем', sub: 'Щільніше на Т-зону, де лусочки' };
@@ -1489,8 +1489,9 @@ function careHead(title, sub, back) {
 }
 function careDayBar(d) {
   const t = todayStr();
-  return `<div class="daybar"><button class="shx" data-a="careday" data-v="-1" aria-label="Попередній день">‹</button>
-    <label class="dbl"><b>${esc(dayLabel(d))}</b><small>${d === t ? 'торкнись, щоб вибрати інший день' : d > t ? 'план на майбутнє' : 'відмітка за минулий день'}</small><input type="date" data-caredate value="${d}" aria-label="Вибрати день"></label>
+  const st = careStart();
+  return `<div class="daybar"><button class="shx" data-a="careday" data-v="-1" aria-label="Попередній день" ${d <= st ? 'disabled' : ''}>‹</button>
+    <label class="dbl"><b>${esc(dayLabel(d))}</b><small>${d === st ? 'перший день догляду' : d === t ? 'торкнись, щоб вибрати інший день' : d > t ? 'план на майбутнє' : 'відмітка за минулий день'}</small><input type="date" data-caredate min="${st}" value="${d}" aria-label="Вибрати день"></label>
     <button class="shx" data-a="careday" data-v="1" aria-label="Наступний день">›</button></div>`;
 }
 function careStepHtml(s, i, key, ticks) {
@@ -1537,7 +1538,7 @@ function careWeekView() {
   const today = todayStr(); const ph2 = carePlan(days[6]).ph2;
   const cell = (part, day, id) => { const lg = careLog(day, id); const dots = part.steps.filter((s) => s.t === 'dev').map((s) => `<i style="background:${CARE_MODES[s.m].color}"></i>`).join('');
     return `<span class="wc ${lg ? lg.status : ''}"><span class="wd">${dots || '<i style="background:var(--off)"></i>'}<b>${esc(careSummary(part).split(' · ')[0])}</b></span><small>${esc(careSummary(part).split(' · ').slice(1).join(' · '))}</small></span>`; };
-  const rows = days.map((d, i) => { const p = carePlan(d); return `<button class="wrow ${d === today ? 'today' : ''}" data-a="careopen" data-day="${d}"><span class="wn">${WD[i]}<small>${parseYmd(d).getDate()}</small></span>${cell(p.morning, d, 'morning')}${cell(p.evening, d, 'evening')}</button>`; }).join('');
+  const rows = days.map((d, i) => { const p = carePlan(d); if (d < careStart()) return `<div class="wrow pre"><span class="wn">${WD[i]}<small>${parseYmd(d).getDate()}</small></span><span class="wc" style="grid-column:span 2"><small>до старту догляду</small></span></div>`; return `<button class="wrow ${d === today ? 'today' : ''}" data-a="careopen" data-day="${d}"><span class="wn">${WD[i]}<small>${parseYmd(d).getDate()}</small></span>${cell(p.morning, d, 'morning')}${cell(p.evening, d, 'evening')}</button>`; }).join('');
   const legend = ['booster', 'mc', 'dual', 'mask'].concat(ph2 ? ['air'] : []).map((k2) => `<span><i style="background:${CARE_MODES[k2].color}"></i>${esc(CARE_MODES[k2].name)}</span>`).join('');
   return careHead('План тижня', ph2 ? 'основний етап' : 'тижні 1–3 · відновлення', true) + `
     <div class="whead"><span></span><span>Ранок</span><span>Вечір</span></div>
@@ -1620,7 +1621,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'caresub') { S.careSub = el.dataset.v; render(); window.scrollTo(0, 0); }
   else if (a === 'careback') { S.careSub = null; render(); window.scrollTo(0, 0); }
 });
-function setCareDay(d) { S.careDay = d === todayStr() ? null : d; render(); }
+function setCareDay(d) { if (d < careStart()) d = careStart(); S.careDay = d === todayStr() ? null : d; render(); }
 document.addEventListener('change', (e) => { if (e.target.dataset && 'caredate' in e.target.dataset && e.target.value) setCareDay(e.target.value); });
 
 // ================= «Щось не так» =================
