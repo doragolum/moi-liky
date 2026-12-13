@@ -67,7 +67,7 @@ function pushPayload(m: Med, day: string, followup: boolean) {
   };
 }
 
-const SITES = ["Живіт ліворуч", "Живіт праворуч", "Стегно ліве", "Стегно праве", "Плече ліве", "Плече праве"];
+const SITES = ["Стегно праве", "Стегно ліве", "Живіт праворуч", "Живіт ліворуч"];
 const WINDOW_AFTER_MIN = 180; // не надсилати нагадування пізніше ніж через 3 год після плану
 
 type Med = {
@@ -171,15 +171,14 @@ async function weeklySummary(u: any, meds: Med[], today: string) {
       if (r?.status === "taken") ok++; else missed.push(`${m.name} (${new Intl.DateTimeFormat("uk-UA", { weekday: "short", timeZone: "UTC" }).format(new Date(d + "T00:00:00Z"))})`);
     }
   }
-  const { data: water } = await sb.from("water_logs").select("ml, day").eq("user_id", u.user_id).gte("day", days[0]).lte("day", today);
-  const wsum = (water ?? []).reduce((a, w) => a + w.ml, 0);
   const { data: cks } = await sb.from("checkins").select("*").eq("user_id", u.user_id).gte("day", days[0]).lte("day", today);
   const sleeps = (cks ?? []).filter((c) => c.slot === "morning" && c.sleep_start && c.sleep_end).map((c) => { const a = toMin(c.sleep_start.slice(0, 5)), b = toMin(c.sleep_end.slice(0, 5)); return (b - a + 1440) % 1440; });
   const sym: Record<string, number> = {}; for (const c of cks ?? []) for (const s of c.symptoms ?? []) sym[s] = (sym[s] ?? 0) + 1;
   const { data: body } = await sb.from("body_logs").select("day, weight_kg").eq("user_id", u.user_id).not("weight_kg", "is", null).order("day", { ascending: false }).limit(2);
   const lines = [`<b>Підсумок тижня</b>`, `Прийоми: ${ok} з ${due}${due ? ` (${Math.round(ok / due * 100)}%)` : ""}`];
   if (missed.length) lines.push(`Не відмічено: ${missed.slice(0, 8).join(", ")}${missed.length > 8 ? "…" : ""}`);
-  lines.push(`Вода: в середньому ${fmtNum(wsum / 7 / 1000)} л/день`);
+  const { data: care } = await sb.from("care_logs").select("status").eq("user_id", u.user_id).gte("day", days[0]).lte("day", today);
+  if (care?.length) lines.push(`Догляд: ${care.filter((c) => c.status === "done").length} з 14`);
   if (sleeps.length) { const a = sleeps.reduce((x, y) => x + y, 0) / sleeps.length; lines.push(`Сон: в середньому ${Math.floor(a / 60)} год ${Math.round(a % 60)} хв`); }
   if (body?.length) lines.push(`Вага: ${fmtNum(Number(body[0].weight_kg))} кг${body[1] ? ` (${Number(body[0].weight_kg) <= Number(body[1].weight_kg) ? "−" : "+"}${fmtNum(Math.abs(Number(body[0].weight_kg) - Number(body[1].weight_kg)))} кг)` : ""}`);
   const symList = Object.entries(sym).sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s.toLowerCase()} ×${n}`);

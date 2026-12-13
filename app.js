@@ -11,7 +11,7 @@ const DEFAULT_MEDS = [
   { name: 'Лактінет', dose_label: '1 таблетка', kind: 'daily', plan_time: '22:00', note: 'щодня в один час', color: '#e66aa8', sort: 3 },
   { name: 'Мунджаро', dose_label: '1 укол', kind: 'weekly', weekday: 6, plan_time: '22:00', note: 'ін’єкція', color: '#6c5ce7', track_sites: true, sort: 4 }
 ];
-const SITES = ['Живіт ліворуч', 'Живіт праворуч', 'Стегно ліве', 'Стегно праве', 'Плече ліве', 'Плече праве'];
+const SITES = ['Стегно праве', 'Стегно ліве', 'Живіт праворуч', 'Живіт ліворуч'];
 const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
 const WD_FULL = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
 
@@ -90,7 +90,7 @@ async function loadAll() {
   S.meds = meds || [];
   S.intakes = new Map((ints || []).map((r) => [k(r.med_id, r.day), r]));
   S.settings = st;
-  await loadMj();
+  await Promise.all([loadMj(), loadCare()]);
 }
 
 async function ensureSeed() {
@@ -360,20 +360,13 @@ function todayView() {
   // залишок закінчується
   const low = isToday ? activeMeds().map((m) => ({ m, st: stockOf(m) })).filter((x) => x.st?.low).map(({ m, st }) =>
     `<button class="lowstock" data-a="edopen" data-id="${m.id}">Закінчується <b>${esc(m.name)}</b>: ${n1s(st.left)} ${esc(m.stock_unit || '')} · ~${Math.floor(st.days)} дн.</button>`).join('') : '';
-  // вода
-  let water = '';
-  if (!future && S.mj) {
-    const st = S.settings || {}; const goal = st.water_goal_ml || 3000; const wt = waterOn(day); const pct = Math.min(100, Math.round(wt / goal * 100));
-    water = `<div class="waterbar"><button class="wb-l" data-a="gowater" data-day="${day}"><small>Вода${isToday ? '' : ' за цей день'}</small><b>${litres(wt)} / ${litres(goal)} л</b><span class="bar"><i style="width:${pct}%"></i></span></button>
-      <button class="opt" data-a="mjw" data-day="${day}" data-v="${st.bottle_ml || 1180}">+ пляшка</button><button class="opt" data-a="mjw" data-day="${day}" data-v="${st.glass_ml || 250}">+ склянка</button></div>`;
-    if (!isToday) {
-      const n = SLOTS.filter((x) => checkinOf(day, x.id)).length; const sl = sleepMins(checkinOf(day, 'morning'));
-      water += `<div class="two" style="margin:8px 22px 0"><button class="btn ghost" data-a="gocheck" data-v="morning" data-day="${day}">Самопочуття · ${n}/3</button><button class="btn ghost" data-a="gowater" data-day="${day}">Сон${sl != null ? ' · ' + fmtMins(sl) : ''}</button></div>`;
-    }
-  }
+  const inj0 = injMed(); const nxi = inj0 && !future ? nextDue(inj0) : null;
+  const extra = (!future ? careTodayHtml(day) : '') + (!future ? `<div class="two" style="margin:10px 22px 0">
+      <button class="chipbtn" data-a="nav" data-v="mj"><b>Мунджаро</b><small>${nxi ? esc((nxi.until === 0 ? 'сьогодні' : nxi.until === 1 ? 'завтра' : fmtDay(nxi.day, { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + suggestSite(inj0).toLowerCase()) : 'укол відмічено'}</small></button>
+      <button class="chipbtn warnc" data-a="issopen" data-day="${day}"><b>Щось не так?</b><small>${(S.mj?.checkins || []).some((c) => c.day === day && (c.symptoms?.length || c.severity > 0)) ? 'вже є запис' : 'нудота, біль, апетит…'}</small></button></div>` : '');
   return headerHtml() + weekHtml() + next + late + low +
     `<div class="sec"><h2>${esc(title)}</h2>${tip ? `<span class="tip">${tip}</span>` : ''}</div>
-     <div class="list">${pills.map((m) => medCardHtml(m, day)).join('')}</div>` + inj.map((m) => injHtml(m, day)).join('') + water + empty + back;
+     <div class="list">${pills.map((m) => medCardHtml(m, day)).join('')}</div>` + inj.map((m) => injHtml(m, day)).join('') + empty + extra + back;
 }
 
 function historyView() {
@@ -442,7 +435,7 @@ function medsView() {
   return `<header class="head"><div><div class="date">Розклад і залишок</div><h1>Мої ліки</h1></div>
       <button class="shx gear" data-a="gear" aria-label="Налаштування"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></header>
     <div class="panel">${list}<button class="btn ghost" data-a="ednew">+ Додати ліки</button></div>
-    <div class="panel"><button class="btn ghost" data-a="report">Звіт для лікаря</button></div>`;
+    <div class="panel"><div class="two"><button class="btn ghost" data-a="nav" data-v="history">Історія прийомів</button><button class="btn ghost" data-a="report">Звіт для лікаря</button></div></div>`;
 }
 
 // ---------- звіт для лікаря ----------
@@ -511,7 +504,6 @@ function reportView() {
       <h3>Самопочуття</h3>
       <p>Записів: ${cks.length}. ${Object.keys(symCount).length ? 'Найчастіше: ' + esc(Object.entries(symCount).sort((a, b) => b[1] - a[1]).map(([x, n]) => `${x.toLowerCase()} (${n})`).join(', ')) + '.' : 'Скарг не відмічено.'}</p>
       ${symDays ? `<table><tr><th>День</th><th>Симптоми</th><th>Найсильніше</th></tr>${symDays}</table>` : ''}
-      <p>Сон: ${sleeps.length ? 'в середньому ' + fmtMins(Math.round(sleeps.reduce((a, b) => a + b, 0) / sleeps.length)) + ` (${sleeps.length} ночей)` : 'немає записів'}. Вода: в середньому ${litres(wdays2.length ? wTot / wdays2.length : 0)} л/день.</p>
       ${notes.length ? `<h3>Коментарі</h3><ul>${notes.map((n) => `<li><b>${esc(fmt(n.d))}</b> — ${esc(n.t)}</li>`).join('')}</ul>` : ''}
     </div>`;
 }
@@ -560,10 +552,10 @@ function pushPanel() {
 }
 
 function navHtml() {
-  const cur = S.view === 'settings' || S.view === 'report' ? 'meds' : S.view;
+  const cur = S.view === 'settings' || S.view === 'report' || S.view === 'history' ? 'meds' : S.view;
   const b = (v, label, svg) => `<button class="${cur === v ? 'on' : ''}" data-a="nav" data-v="${v}">${svg}${label}</button>`;
   return `<nav class="nav">${b('today', 'Сьогодні', '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>')}
-    ${b('history', 'Історія', '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>')}
+    ${b('care', 'Догляд', '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c3 4 6 7 6 11a6 6 0 0 1-12 0c0-4 3-7 6-11z"/></svg>')}
     ${b('mj', 'Мунджаро', '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 2 4 4"/><path d="m17 7 3-3"/><path d="M19 9 8.7 19.3a2.4 2.4 0 0 1-3.4 0l-.6-.6a2.4 2.4 0 0 1 0-3.4L15 5"/><path d="m9 11 4 4"/><path d="m5 19-3 3"/></svg>')}
     ${b('meds', 'Мої ліки', '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>')}</nav>`;
 }
@@ -717,7 +709,7 @@ function renderSheet() {
 
 // ---------- Мунджаро: самопочуття, вода, сон, вага, активність ----------
 const SLOTS = [{ id: 'morning', name: 'Ранок' }, { id: 'day', name: 'День' }, { id: 'evening', name: 'Вечір' }];
-const SYMPTOMS = ['Нудота', 'Печія / відрижка', 'Здуття', 'Закреп', 'Діарея', 'Біль у животі', 'Блювання'];
+const SYMPTOMS = ['Нудота', 'Біль у животі', 'Немає апетиту', 'Печія / відрижка', 'Здуття', 'Закреп', 'Діарея', 'Блювання', 'Слабкість', 'Шкіра'];
 const EXERCISES = [['Вставання зі стільця', '2 × 8'], ['Віджимання від стіни', '2 × 8–10'], ['Тяга еспандера', '2 × 10'], ['Сідничний місток', '2 × 10']];
 const slotTimes = () => S.settings?.checkin_times?.length === 3 ? S.settings.checkin_times : ['10:30', '16:00', '22:30'];
 const litres = (ml) => (Math.round(ml / 100) / 10).toLocaleString('uk-UA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -795,28 +787,18 @@ function mjOverview() {
       <span class="sites">${SITES.map((s) => `<i class="${s === sug && !r ? 'on' : ''}">${esc(s.replace('ліворуч', 'Л').replace('праворуч', 'П').replace('ліве', 'Л').replace('праве', 'П'))}</i>`).join('')}</span>
       <small style="color:var(--plum-muted);font-size:12px;text-align:left">${ls ? 'Минулого разу: ' + esc(ls.site.toLowerCase()) : 'Перший укол — з нього почнеться історія місць'}</small></button>`;
   }
-  const goal = st.water_goal_ml || 3000; const wt = waterOn(today);
-  const sl = sleepMins(checkinOf(today, 'morning'));
   const lb = lastBody('weight_kg');
-  const wd = weekDays(); const act = wd.filter((d) => activityOn(d)).length;
-  const done = SLOTS.filter((s) => checkinOf(today, s.id)).length;
-  const cs = currentSlot(); const csName = SLOTS.find((s) => s.id === cs).name.toLowerCase();
   const tile = (sub, t, v, s2, viz = '') => `<button class="tile" data-a="mjsub" data-v="${sub}"><span>${t}</span><b>${v}</b><small>${s2}</small>${viz}</button>`;
-  const wpct = Math.min(1, wt / goal);
-  const ringViz = `<svg class="tviz" width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="15" fill="none" style="stroke:var(--track)" stroke-width="5"/><circle cx="20" cy="20" r="15" fill="none" stroke="#3fa3e0" stroke-width="5" stroke-linecap="round" stroke-dasharray="94.2" stroke-dashoffset="${(94.2 * (1 - wpct)).toFixed(1)}" transform="rotate(-90 20 20)"/></svg>`;
   const wts = [st.weight_start ? Number(st.weight_start) : null, ...S.mj.body.filter((b) => b.weight_kg != null).map((b) => Number(b.weight_kg))].filter((v) => v != null).slice(-8);
   let spark = '';
   if (wts.length > 1) { const hi = Math.max(...wts), lo = Math.min(...wts), rg = hi - lo || 1; spark = `<svg class="tviz" width="56" height="28" viewBox="0 0 56 28" aria-hidden="true"><polyline fill="none" stroke="#6c5ce7" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${wts.map((v, i) => `${(i * 52 / (wts.length - 1) + 2).toFixed(1)},${(2 + (hi - v) / rg * 24).toFixed(1)}`).join(' ')}"/></svg>`; }
   return `<header class="head"><div><div class="date">${esc(new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' }))}</div><h1>Мунджаро</h1></div></header>
     ${prog}${inj ? `<div style="margin:12px 22px 0">${inj}</div>` : ''}
     <div class="tiles">
-      ${tile('water', 'Вода', `${litres(wt)} / ${litres(goal)} л`, wt >= goal ? 'ціль виконано' : `ще ${litres(goal - wt)} л`, ringViz)}
-      ${tile('water', 'Сон', sl != null ? fmtMins(sl) : '—', sl != null ? ['погано', 'нормально', 'добре'][checkinOf(today, 'morning')?.sleep_quality ?? 1] : 'відміть зранку')}
       ${tile('weight', 'Вага', lb ? `${String(lb.weight_kg).replace('.', ',')} кг` : (st.weight_start ? `${String(st.weight_start).replace('.', ',')} кг` : '—'), st.weight_goal ? `ціль ${String(st.weight_goal).replace('.', ',')}` : 'додай зважування', spark)}
-      ${tile('activity', 'Активність', `${act} / 7`, 'днів цього тижня')}
+      ${tile('weight', 'Обʼєми', 'см', 'раз на 2–4 тижні')}
     </div>
-    <div class="two" style="margin:12px 22px 0"><button class="btn" data-a="mjcheck" data-v="${cs}" style="gap:8px">Самопочуття · ${csName} <span class="bdg" style="background:rgba(255,255,255,.2)">${done}/3</span></button>
-      ${checkinOf(today, cs) ? '<button class="btn ghost" disabled>Відмічено ✓</button>' : `<button class="btn okbtn" data-a="mjok" data-v="${cs}">Все добре</button>`}</div>
+    ${issuesHtml()}
     <div style="margin:10px 22px 0"><button class="btn ghost" data-a="report" style="width:100%">Звіт для лікаря</button></div>`;
 }
 
@@ -963,10 +945,11 @@ function mjCheckin() {
 
 function leaveMj() {
   if (S.mjFrom === 'today') S.view = 'today';
-  S.mjSub = null; S.ck = null; S.sleepDraft = null; S.mjDay = null; S.mjFrom = null;
+  S.iss = null; S.mjSub = null; S.ck = null; S.sleepDraft = null; S.mjDay = null; S.mjFrom = null;
 }
 function mjView() {
   if (!S.mj) return '<div class="boot">Завантаження…</div>';
+  if (S.mjSub === 'issue' && S.iss) return issueView();
   if (S.mjSub === 'water') return mjWater();
   if (S.mjSub === 'weight') return mjWeight();
   if (S.mjSub === 'activity') return mjActivity();
@@ -1034,6 +1017,7 @@ document.addEventListener('click', async (e) => {
   }
   else if (a === 'mjday') setMjDay(shiftDay(mjd(), Number(el.dataset.v)));
   else if (a === 'mjweek') { S.actWeek = Math.min(0, (S.actWeek || 0) + Number(el.dataset.v)); render(); }
+  else if (a === 'mjckdel') { const id = el.dataset.id; const { error } = await sb.from('checkins').delete().eq('id', id); if (error) return toast('Не вдалося видалити'); S.mj.checkins = S.mj.checkins.filter((c) => c.id !== id); render(); }
   else if (a === 'mjrem') updateSettings({ checkin_reminders: !S.settings.checkin_reminders });
 });
 function setMjDay(d) {
@@ -1193,9 +1177,10 @@ document.addEventListener('touchend', () => {
 }, { capture: true });
 
 // ---------- свайп «назад» (як в iPhone: від лівого краю вправо) ----------
-function canGoBack() { return (S.view === 'mj' && S.mjSub) || (S.view === 'today' && S.daySel) || S.view === 'settings' || S.view === 'report'; }
+function canGoBack() { return (S.view === 'care' && S.careSub) || S.view === 'history' || (S.view === 'mj' && S.mjSub) || (S.view === 'today' && S.daySel) || S.view === 'settings' || S.view === 'report'; }
 function goBack() {
-  if (S.view === 'settings' || S.view === 'report') S.view = 'meds';
+  if (S.view === 'settings' || S.view === 'report' || S.view === 'history') S.view = 'meds';
+  else if (S.view === 'care' && S.careSub) S.careSub = null;
   else if (S.view === 'mj' && S.mjSub) leaveMj();
   else if (S.view === 'today' && S.daySel) S.daySel = null;
   render(); window.scrollTo(0, 0);
@@ -1229,7 +1214,7 @@ document.addEventListener('touchend', () => {
 // ---------- render ----------
 function render() {
   if (!S.user) return;
-  const v = S.view === 'history' ? historyView() : S.view === 'meds' ? medsView() : S.view === 'settings' ? settingsView() : S.view === 'report' ? reportView() : S.view === 'mj' ? mjView() : todayView();
+  const v = S.view === 'history' ? historyView() : S.view === 'meds' ? medsView() : S.view === 'settings' ? settingsView() : S.view === 'report' ? reportView() : S.view === 'mj' ? mjView() : S.view === 'care' ? careView() : todayView();
   $('#app').innerHTML = `<main class="wrap">${v}</main>${navHtml()}`;
   if (S.sheet) renderSheet();
   if (S.quick) renderQuick();
@@ -1239,7 +1224,7 @@ function render() {
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-a]'); if (!el) return;
   const a = el.dataset.a; const sh = S.sheet;
-  if (a === 'nav') { S.view = el.dataset.v; S.daySel = null; S.mjSub = null; S.ck = null; S.mjDay = null; S.mjFrom = null; S.actWeek = 0; if (S.view === 'history') { S.sel = null; S.month = null; } render(); window.scrollTo(0, 0); }
+  if (a === 'nav') { S.view = el.dataset.v; S.daySel = null; S.mjSub = null; S.ck = null; S.mjDay = null; S.mjFrom = null; S.actWeek = 0; S.iss = null; S.careSub = null; if (S.view === 'care') { S.careDay = null; S.carePart = null; } if (S.view === 'history') { S.sel = null; S.month = null; } render(); window.scrollTo(0, 0); }
   else if (a === 'open') openSheet(el.dataset.id, el.dataset.day, el.dataset.late === '1');
   else if (a === 'lateskip') { const m = S.meds.find((x) => x.id === el.dataset.id); await saveIntake(m, el.dataset.day, { status: 'skipped', taken_at: null, dose: null, site: null, note: 'дозу пропущено' }); toast(`${m.name} — пропуск записано`); }
   else if (a === 'quick') {
@@ -1387,7 +1372,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   else if (ev === 'INITIAL_SESSION' && !booted) { booted = true; boot(session); }
 });
 
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 // ---- тема: light / dark / auto ----
 const THEME_KEY = 'moi-liky-theme';
 const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { return 'light'; } };
@@ -1411,4 +1396,283 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloaded || S.sheet || S.ed || S.quick) return; reloaded = true; location.reload();
   });
+}
+
+// ================= ДОГЛЯД (Medicube Booster Pro X2) =================
+const CARE_PRODUCTS = {
+  jelly: { name: 'PDRN Collagen Glow Jelly Serum', short: 'Jelly', brand: 'Medicube', img: 'img/jelly.jpg', how: 'Рясно, щоб апарат легко ковзав' },
+  peptide: { name: 'PDRN Pink Peptide Serum', short: 'Peptide', brand: 'Medicube', img: 'img/peptide.jpg', how: '2–3 піпетки, рясно' },
+  iunik: { name: 'Beta-Glucan Power Moisture Serum', short: 'Beta-Glucan', brand: 'iUNIK', img: 'img/iunik.jpg', how: 'Піпеткою, рясно — заспокоює і зволожує' },
+  mask: { name: 'Centella Watergel Sheet Mask', short: 'маска', brand: 'SKIN1004', img: 'img/mask.jpg', how: 'Накласти маску. Немає маски — зробіть як у понеділок' },
+  bubble: { name: 'PDRN Pink Collagen Bubble Serum', short: 'Bubble', brand: 'Medicube', img: 'img/bubble.jpg', how: 'Струсити, 2–3 натискання, тонко. Є ретинол — без апарата' }
+};
+const CARE_MODES = {
+  booster: { name: 'Booster X2', color: '#eb5757', led: 'червоний', freq: '1–3 рази на день · 5–10 хв', how: 'Рясно нанести засіб. Вести від центру обличчя назовні.', move: 'від центру назовні' },
+  mc: { name: 'MC X2', color: '#27ae60', led: 'зелений', freq: '1–3 рази на день · 5–10 хв', how: 'Рухи вгору, від центру обличчя назовні.', move: 'знизу вгору й назовні' },
+  derma: { name: 'Derma Shot X2', color: '#f2994a', led: 'помаранчевий', freq: '1–3 рази на день · 5–10 хв', how: 'Нанести засіб. На приємних ділянках затримуватися на 1–2 сек.', move: 'точки із затримкою 1–2 сек' },
+  dual: { name: 'Dual Mode', color: '#f2c94c', led: 'жовтий', freq: '1–3 рази на день · 5–10 хв', how: 'Derma Shot + Booster одночасно. М’яко ковзати по шкірі, на точках — затримка.', move: 'ковзати + точки' },
+  mask: { name: 'Mask Mode', color: '#9b51e0', led: 'фіолетовий', freq: '1 раз на день · 5–20 хв', how: 'Лише поверх тканинної маски, не по голій шкірі. Від центру назовні.', move: 'поверх маски, від центру' },
+  air: { name: 'Air Shot X2', color: '#2d9cdb', led: 'синій', freq: '2–3 рази на тиждень · 5 хв', how: 'Тільки чиста суха шкіра. Краєм насадки легко ковзати.', move: 'короткі легкі штрихи' }
+};
+const CARE_ORDER = ['booster', 'mc', 'derma', 'dual', 'mask', 'air'];
+
+function careFace(key, w = 80) {
+  const c = CARE_MODES[key].color; const h = Math.round(w * 92 / 80);
+  const ar = (paths) => `<defs><marker id="cm-${key}-${w}" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c === '#f2c94c' ? '#c99a06' : c}"/></marker></defs>` +
+    paths.map((p) => `<path d="${p}" stroke="${c === '#f2c94c' ? '#c99a06' : c}" stroke-width="2.4" fill="none" stroke-linecap="round" marker-end="url(#cm-${key}-${w})"/>`).join('');
+  const dots = (pts) => `<g fill="#f2994a">${pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.5"/>`).join('')}</g>`;
+  const inner = {
+    booster: ar(['M36 20H16', 'M44 20h20', 'M34 54H12', 'M46 54h22', 'M36 76q-10 0-18-8', 'M44 76q10 0 18-8']),
+    mc: ar(['M34 62L16 44', 'M46 62l18-18', 'M36 80L20 66', 'M44 80l16-14', 'M40 28V10']),
+    derma: dots([[20, 50], [60, 50], [40, 22], [24, 70], [56, 70], [30, 30], [50, 30]]),
+    dual: ar(['M36 20H16', 'M44 20h20', 'M34 54H12', 'M46 54h22']) + dots([[22, 66], [58, 66]]),
+    mask: '<path d="M14 30q26-26 52 0v34q-26 26-52 0z" fill="#e9dcf7" opacity=".8"/>' + ar(['M36 50H16', 'M44 50h20', 'M40 34V16']),
+    air: ar(['M18 46l10-6', 'M52 40l10 6', 'M30 22l10-4', 'M24 66l8-2', 'M48 64l8 2'])
+  }[key];
+  return `<svg width="${w}" height="${h}" viewBox="0 0 80 92" role="img" aria-label="Схема рухів: ${esc(CARE_MODES[key].move)}">
+    <ellipse cx="40" cy="46" rx="30" ry="40" fill="#f7efe9" stroke="#d9cfc6" stroke-width="1.5"/>
+    <ellipse cx="31" cy="38" rx="7" ry="3" fill="#e66a6a" opacity=".3"/><ellipse cx="49" cy="38" rx="7" ry="3" fill="#e66a6a" opacity=".3"/>
+    <path d="M26 38q5-3 10 0M44 38q5-3 10 0" stroke="#b9ab9f" stroke-width="1.5" fill="none"/>
+    <path d="M34 68q6 4 12 0" stroke="#d9a6a6" stroke-width="2" fill="none"/>${inner}</svg>`;
+}
+
+const careStart = () => S.settings?.care_start || '2026-12-13';
+const careWeekN = (day) => Math.floor((parseYmd(day) - parseYmd(careStart())) / 604800000);
+const WASH = { t: 'text', title: 'Вмивання', sub: 'Ваш засіб · тепла вода · промокнути рушником' };
+const CREAM = { t: 'text', title: 'Крем', sub: 'Щільніше на Т-зону, де лусочки' };
+function carePlan(day) {
+  const dow = parseYmd(day).getDay(); const ph2 = careWeekN(day) >= 3;
+  const morning = { min: 6, steps: [WASH, { t: 'prod', p: 'jelly' }, { t: 'dev', m: 'booster', min: 3 }, { t: 'dev', m: 'mc', min: 2, sub: 'Набряки: ведіть до вух і вниз по шиї' }, CREAM, { t: 'text', title: 'SPF', sub: 'Останнім кроком, навіть узимку' }] };
+  let evening;
+  if (dow === 6) evening = { min: 12, steps: [WASH, { t: 'prod', p: 'mask' }, { t: 'dev', m: 'mask', min: 10 }, { t: 'text', title: 'Зняти маску', sub: 'Залишки есенції вбити пальцями' }, CREAM] };
+  else if (ph2 && (dow === 2 || dow === 5)) evening = { min: 3, steps: [WASH, { t: 'prod', p: 'bubble' }, { t: 'text', title: 'Сьогодні без апарата', sub: 'Ретинол + апарат можуть подразнити шкіру' }, CREAM] };
+  else if (dow === 2 || dow === 4 || dow === 0) {
+    const s = [WASH];
+    if (ph2 && dow === 0) s.push({ t: 'dev', m: 'air', min: 3, sub: 'На СУХІЙ шкірі, до сироватки. Оминати лусочки' });
+    s.push({ t: 'prod', p: 'peptide' }, { t: 'dev', m: 'dual', min: 5 }, CREAM);
+    evening = { min: ph2 && dow === 0 ? 10 : 7, steps: s };
+  } else evening = { min: 7, steps: [WASH, { t: 'prod', p: 'iunik' }, { t: 'dev', m: 'booster', min: 5 }, CREAM] };
+  return { morning, evening, ph2 };
+}
+function careSummary(part) {
+  const devs = part.steps.filter((s) => s.t === 'dev').map((s) => CARE_MODES[s.m].name.replace(' X2', '').replace(' Mode', ''));
+  const prods = part.steps.filter((s) => s.t === 'prod').map((s) => CARE_PRODUCTS[s.p].short);
+  return [devs.join(' + ') || 'без апарата', prods.join(', '), part.min + ' хв'].filter(Boolean).join(' · ');
+}
+const careLog = (day, part) => (S.care || []).find((c) => c.day === day && c.part === part);
+const careDefaultPart = () => new Date().getHours() < 15 ? 'morning' : 'evening';
+
+async function loadCare() {
+  const since = new Date(); since.setDate(since.getDate() - 120);
+  const { data } = await sb.from('care_logs').select('*').gte('day', ymd(since));
+  S.care = data || [];
+}
+async function careSet(day, part, status) {
+  const prev = careLog(day, part);
+  const opt = { day, part, status, done_at: new Date().toISOString() };
+  S.care = (S.care || []).filter((c) => !(c.day === day && c.part === part)).concat({ ...prev, ...opt, id: prev?.id || 'tmp' });
+  render();
+  const { data, error } = await sb.from('care_logs').upsert(opt, { onConflict: 'user_id,day,part' }).select().single();
+  if (error) { S.care = S.care.filter((c) => !(c.day === day && c.part === part)).concat(prev ? [prev] : []); render(); return toast('Не вдалося зберегти'); }
+  S.care = S.care.filter((c) => !(c.day === day && c.part === part)).concat(data); render();
+  toast(status === 'done' ? 'Догляд відмічено' : 'Записала як пропуск');
+}
+async function careUnset(day, part) {
+  const prev = careLog(day, part); if (!prev) return;
+  S.care = S.care.filter((c) => c !== prev); render();
+  const { error } = await sb.from('care_logs').delete().eq('day', day).eq('part', part);
+  if (error) { S.care.push(prev); render(); toast('Не вдалося скасувати'); }
+}
+
+function careHead(title, sub, back) {
+  return `<header class="head"><div style="display:flex;align-items:center;gap:10px">${back ? `<button class="shx" data-a="careback" aria-label="Назад">${ICON_BACK}</button>` : ''}<div><div class="date">${esc(sub)}</div><h1>${esc(title)}</h1></div></div></header>`;
+}
+function careDayBar(d) {
+  const t = todayStr();
+  return `<div class="daybar"><button class="shx" data-a="careday" data-v="-1" aria-label="Попередній день">‹</button>
+    <label class="dbl"><b>${esc(dayLabel(d))}</b><small>${d === t ? 'торкнись, щоб вибрати інший день' : d > t ? 'план на майбутнє' : 'відмітка за минулий день'}</small><input type="date" data-caredate value="${d}" aria-label="Вибрати день"></label>
+    <button class="shx" data-a="careday" data-v="1" aria-label="Наступний день">›</button></div>`;
+}
+function careStepHtml(s, i, key, ticks) {
+  const on = ticks.includes(i);
+  const num = `<button class="cnum ${on ? 'on' : ''}" data-a="caretick" data-i="${i}" aria-label="Крок ${i + 1}${on ? ', виконано' : ''}">${on ? ICON_CHECK : i + 1}</button>`;
+  if (s.t === 'text') return `<div class="cstep ${on ? 'done' : ''}">${num}<span class="f"><b>${esc(s.title)}</b><small>${esc(s.sub || '')}</small></span></div>`;
+  if (s.t === 'prod') { const p = CARE_PRODUCTS[s.p]; return `<div class="cstep ${on ? 'done' : ''}">${num}<img class="cimg" src="${p.img}" alt="${esc(p.brand + ' ' + p.name)}"><span class="f"><b>${esc(p.name)}</b><small>${esc(p.brand)} · ${esc(p.how)}</small></span></div>`; }
+  const m = CARE_MODES[s.m]; const run = S.timer && S.timer.key === key && S.timer.i === i;
+  const left = run ? Math.max(0, Math.round((S.timer.end - Date.now()) / 1000)) : s.min * 60;
+  return `<div class="cdev ${on ? 'done' : ''}">
+    <div class="cdh">${num.replace('class="cnum', 'class="cnum lime')}<span class="f"><b>${esc(m.name)}</b><small>${esc(s.sub || m.how)}</small></span><span class="led"><i style="background:${m.color};box-shadow:0 0 10px ${m.color}"></i>${esc(m.led)}</span></div>
+    <div class="cdt"><div><small>Рівень</small><b>1</b></div><div><small>Час</small><b>${s.min} хв</b></div><div><small>Рухи</small><b style="font-size:12px">${esc(m.move)}</b></div></div>
+    <div class="cdf">${careFace(s.m, 112)}<div class="cleg"><span><i class="ln" style="background:${m.color === '#f2c94c' ? '#c99a06' : m.color}"></i>рух</span>${s.m === 'derma' || s.m === 'dual' ? '<span><i class="dt"></i>затримка 1–2 сек</span>' : ''}<span><i class="no"></i>повіки — не можна</span><small>Біля носа й рота — легше, без натиску</small></div></div>
+    <button class="ctimer ${run ? 'run' : ''}" data-a="ctimer" data-i="${i}"><span id="ct-${i}">${run ? fmtSec(left) : 'Почати · ' + fmtSec(left)}</span></button></div>`;
+}
+const fmtSec = (s) => `${Math.floor(s / 60)}:${pad(s % 60)}`;
+
+function careView() {
+  if (S.careSub === 'week') return careWeekView();
+  if (S.careSub === 'modes') return careModesView();
+  if (S.careSub === 'log') return careLogView();
+  const today = todayStr(); const day = S.careDay || today; const partId = S.carePart || careDefaultPart();
+  const plan = carePlan(day); const part = plan[partId]; const key = day + '|' + partId;
+  const ticks = (S.careTicks || {})[key] || [];
+  const wk = careWeekN(day);
+  const sub = wk < 0 ? 'план' : `тиждень ${wk + 1} · ${plan.ph2 ? 'основний етап' : 'відновлення'}`;
+  const tab = (id, l) => { const lg = careLog(day, id); return `<button type="button" class="${partId === id ? 'on' : ''}" data-a="carepart" data-v="${id}">${l}${lg ? (lg.status === 'done' ? ' ✓' : ' · пропуск') : ' · ' + plan[id].min + ' хв'}</button>`; };
+  const lg = careLog(day, partId);
+  const status = day > today ? '' : lg
+    ? `<div class="panel cstat ${lg.status}"><b>${lg.status === 'done' ? '✓ Зроблено' + (lg.done_at && ymd(new Date(lg.done_at)) === day ? ' о ' + hm(new Date(lg.done_at)) : '') : 'Пропущено'}</b><button class="btn link" data-a="careunset">Скасувати</button></div>`
+    : `<div class="two" style="margin:12px 22px 0"><button class="btn lime" data-a="careset" data-v="done">Зробила</button><button class="btn ghost" data-a="careset" data-v="skipped">Пропустила</button></div>`;
+  return careHead('Догляд', sub, false) + careDayBar(day) +
+    `<div style="margin:10px 22px 0"><div class="seg">${tab('morning', 'Ранок')}${tab('evening', 'Вечір')}</div></div>
+    <div class="csteps">${part.steps.map((s, i) => careStepHtml(s, i, key, ticks)).join('')}</div>
+    ${status}
+    <div class="panel warnp"><b>Пече, червоніє довше години, більше лусочок?</b><span>3 дні без апарата: вмивання → Beta-Glucan → крем.</span></div>
+    <div class="clinks"><button class="btn ghost" data-a="caresub" data-v="week">План тижня</button><button class="btn ghost" data-a="caresub" data-v="modes">Режими</button><button class="btn ghost" data-a="caresub" data-v="log">Історія</button></div>
+    <p class="cfoot">Рухи, частота й час — з інструкції Booster Pro X2. Який засіб під який режим — порада, не інструкція Medicube.</p>`;
+}
+
+function careWeekView() {
+  const base = parseYmd(S.careDay || todayStr()); const dow = (base.getDay() + 6) % 7;
+  const days = [0, 1, 2, 3, 4, 5, 6].map((i) => { const x = new Date(base); x.setDate(base.getDate() - dow + i); return ymd(x); });
+  const today = todayStr(); const ph2 = carePlan(days[6]).ph2;
+  const cell = (part, day, id) => { const lg = careLog(day, id); const dots = part.steps.filter((s) => s.t === 'dev').map((s) => `<i style="background:${CARE_MODES[s.m].color}"></i>`).join('');
+    return `<span class="wc ${lg ? lg.status : ''}"><span class="wd">${dots || '<i style="background:var(--off)"></i>'}<b>${esc(careSummary(part).split(' · ')[0])}</b></span><small>${esc(careSummary(part).split(' · ').slice(1).join(' · '))}</small></span>`; };
+  const rows = days.map((d, i) => { const p = carePlan(d); return `<button class="wrow ${d === today ? 'today' : ''}" data-a="careopen" data-day="${d}"><span class="wn">${WD[i]}<small>${parseYmd(d).getDate()}</small></span>${cell(p.morning, d, 'morning')}${cell(p.evening, d, 'evening')}</button>`; }).join('');
+  const legend = ['booster', 'mc', 'dual', 'mask'].concat(ph2 ? ['air'] : []).map((k2) => `<span><i style="background:${CARE_MODES[k2].color}"></i>${esc(CARE_MODES[k2].name)}</span>`).join('');
+  return careHead('План тижня', ph2 ? 'основний етап' : 'тижні 1–3 · відновлення', true) + `
+    <div class="whead"><span></span><span>Ранок</span><span>Вечір</span></div>
+    <div class="wlist">${rows}</div>
+    <div class="legend cl">${legend}</div>
+    <div class="panel"><b>Порядок завжди</b><span style="color:var(--muted2);font-size:14px">вмивання → сироватка рясно → апарат → крем (+ SPF зранку)</span></div>
+    <div class="panel cphase"><b>З 4-го тижня, якщо лусочок немає</b>
+      <span><i style="background:#2d9cdb"></i><span><b>Air Shot</b> раз на тиждень, у неділю перед Dual, лише на сухій шкірі. В інструкції 2–3 рази, але при сухості краще рідше.</span></span>
+      <span><i style="background:#f6c9d6"></i><span><b>Bubble Serum</b> (ретинол + ефірні олії): вт і пт увечері, без апарата. Спершу 2 вечори тест за вухом.</span></span>
+      <small>Лусочки ще є — продовжуйте план відновлення.</small></div>
+    <div class="panel warnp"><b>Ніколи</b><span>повіки · кадик · місця після процедур. Біля очей, носа й рота — низький рівень.</span></div>`;
+}
+
+function careModesView() {
+  return careHead('Booster Pro X2', 'колір світла = режим', true) + `<div class="cmodes">${CARE_ORDER.map((k2) => { const m = CARE_MODES[k2];
+    return `<div class="cmode">${careFace(k2, 80)}<span class="f"><span class="mt"><i style="background:${m.color}"></i><b>${esc(m.name)}</b><small>${esc(m.led)}</small></span><small class="fq">${esc(m.freq)}</small><small>${esc(m.how)}</small></span></div>`; }).join('')}</div>
+    <div class="panel"><b>Кнопки</b><span style="font-size:14px;color:var(--muted2)">Утримати живлення 2 сек — увімкнути · коротко живлення — рівень · коротко MODE — режим</span>
+      <b>Кілька режимів поспіль</b><span style="font-size:14px;color:var(--muted2)">Air → Booster → MC → Derma → Dual → Mask</span></div>
+    <div class="panel warnp"><b>Не можна</b><span>повіки, кадик, ділянки після процедур. Починати з рівня 1.</span></div>`;
+}
+
+function careLogView() {
+  const today = todayStr(); const st = careStart();
+  const t = parseYmd(today); const dow = (t.getDay() + 6) % 7; const start = new Date(t); start.setDate(t.getDate() - dow - 7);
+  const days = Array.from({ length: 14 }, (_, i) => { const x = new Date(start); x.setDate(start.getDate() + i); return ymd(x); });
+  let done = 0, all = 0;
+  for (const c of S.care || []) if (c.day >= st && c.day <= today && c.status === 'done') done++;
+  for (let d = st; d <= today; d = shiftDay(d, 1)) { all += d < today ? 2 : (careLog(d, 'morning') ? 1 : 0) + (careLog(d, 'evening') ? 1 : 0) + (new Date().getHours() >= 15 && !careLog(d, 'morning') ? 1 : 0); }
+  const sq = (d, id) => { const lg = careLog(d, id); if (d < st || d > today) return '<i class="sq none"></i>'; return `<i class="sq ${lg ? lg.status + ' ' + id : d < today ? 'miss' : 'none'}"></i>`; };
+  const cells = days.map((d, i) => `<button class="lc ${d === today ? 'today' : ''}" data-a="careopen" data-day="${d}" ${d > today ? 'disabled' : ''}><small>${WD[i % 7]}</small><b>${parseYmd(d).getDate()}</b>${sq(d, 'morning')}${sq(d, 'evening')}</button>`).join('');
+  const recent = days.filter((d) => d >= st && d <= today).reverse().slice(0, 7).map((d) => {
+    const p = carePlan(d); const line = (id, l) => { const lg = careLog(d, id); return `<span class="row"><span>${l} · ${esc(careSummary(p[id]).split(' · ').slice(0, 2).join(' · '))}</span><b class="${lg?.status || ''}">${lg ? (lg.status === 'done' ? '✓' + (lg.done_at ? ' ' + hm(new Date(lg.done_at)) : '') : 'пропуск') : '—'}</b></span>`; };
+    return `<button class="lday" data-a="careopen" data-day="${d}"><small>${esc(fmtDay(d, { weekday: 'short', day: 'numeric', month: 'long' }))}</small>${line('morning', 'Ранок')}${line('evening', 'Вечір')}</button>`; }).join('');
+  return careHead('Історія догляду', 'що й коли робила', true) + `
+    <div class="lsum"><span>з ${esc(fmtDay(st, { day: 'numeric', month: 'long' }))}</span><b>${all ? `${done} з ${all} · ${Math.round(done / all * 100)}%` : 'ще немає відміток'}</b></div>
+    <div class="lgrid">${cells}</div>
+    <div class="legend cl"><span><i class="sq done morning"></i>ранок</span><span><i class="sq done evening"></i>вечір</span><span><i class="sq skipped"></i>пропуск</span><span><i class="sq miss"></i>не відмічено</span></div>
+    <div class="panel" style="gap:4px">${recent || '<p>Відмітки з’являться після першого догляду.</p>'}</div>
+    <div class="panel cplan"><b>План не зсувається</b><span>Пропуск — просто пропуск: наступного дня робіть те, що стоїть у плані.</span></div>`;
+}
+
+function careTodayHtml(day) {
+  const p = carePlan(day); const today = todayStr();
+  const card = (id, l) => { const lg = careLog(day, id); return `<button class="ccard ${lg ? lg.status : ''}" data-a="careopen" data-day="${day}" data-part="${id}"><span class="row"><b>${l}</b>${lg?.status === 'done' ? ICON_CHECK : lg ? '<small>пропуск</small>' : p[id].steps.filter((s) => s.t === 'dev').map((s) => `<i style="background:${CARE_MODES[s.m].color}"></i>`).join('')}</span><small>${esc(careSummary(p[id]))}</small></button>`; };
+  return `<div class="sec"><h2>Догляд</h2></div><div class="ccards">${card('morning', 'Ранок')}${card('evening', 'Вечір')}</div>`;
+}
+
+let careTimerH = null;
+function careTimerStart(key, i, min) {
+  if (S.timer && S.timer.key === key && S.timer.i === i) { clearInterval(careTimerH); S.timer = null; render(); return; }
+  clearInterval(careTimerH);
+  S.timer = { key, i, end: Date.now() + min * 60000 }; render();
+  careTimerH = setInterval(() => {
+    if (!S.timer) return clearInterval(careTimerH);
+    const left = Math.max(0, Math.round((S.timer.end - Date.now()) / 1000));
+    const el = document.getElementById('ct-' + S.timer.i); if (el) el.textContent = fmtSec(left);
+    if (left <= 0) {
+      clearInterval(careTimerH); const tm = S.timer; S.timer = null;
+      try { navigator.vibrate?.([200, 100, 200]); } catch (_) {}
+      const [day, partId] = tm.key.split('|'); const steps = carePlan(day)[partId].steps;
+      const t = (S.careTicks ||= {})[tm.key] ||= []; if (!t.includes(tm.i)) t.push(tm.i);
+      const lastDev = steps.map((s, j) => s.t === 'dev' ? j : -1).filter((j) => j >= 0).pop();
+      if (tm.i === lastDev && !careLog(day, partId) && day <= todayStr()) careSet(day, partId, 'done');
+      else { render(); toast('Готово — переходь до наступного кроку'); }
+    }
+  }, 1000);
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-a]'); if (!el || !el.dataset.a.startsWith('care') && el.dataset.a !== 'ctimer') return;
+  const a = el.dataset.a; const today = todayStr();
+  const day = S.careDay || today; const partId = S.carePart || careDefaultPart();
+  if (a === 'careopen') { S.view = 'care'; S.careSub = null; S.careDay = el.dataset.day && el.dataset.day !== today ? el.dataset.day : null; if (el.dataset.part) S.carePart = el.dataset.part; render(); window.scrollTo(0, 0); }
+  else if (a === 'carepart') { S.carePart = el.dataset.v; render(); }
+  else if (a === 'careday') setCareDay(shiftDay(day, Number(el.dataset.v)));
+  else if (a === 'caretick') { const key = day + '|' + partId; const t = (S.careTicks ||= {})[key] ||= []; const i = Number(el.dataset.i); const j = t.indexOf(i); if (j >= 0) t.splice(j, 1); else t.push(i); render(); }
+  else if (a === 'ctimer') { const i = Number(el.dataset.i); careTimerStart(day + '|' + partId, i, carePlan(day)[partId].steps[i].min); }
+  else if (a === 'careset') careSet(day, partId, el.dataset.v);
+  else if (a === 'careunset') careUnset(day, partId);
+  else if (a === 'caresub') { S.careSub = el.dataset.v; render(); window.scrollTo(0, 0); }
+  else if (a === 'careback') { S.careSub = null; render(); window.scrollTo(0, 0); }
+});
+function setCareDay(d) { S.careDay = d === todayStr() ? null : d; render(); }
+document.addEventListener('change', (e) => { if (e.target.dataset && 'caredate' in e.target.dataset && e.target.value) setCareDay(e.target.value); });
+
+// ================= «Щось не так» =================
+function openIssue(day) {
+  const t = todayStr(); S.mjFrom = S.view === 'today' ? 'today' : null;
+  S.view = 'mj'; S.mjSub = 'issue'; S.mjDay = day && day !== t ? day : null;
+  S.iss = { symptoms: new Set(), sev: null, note: '' }; render(); window.scrollTo(0, 0);
+}
+function issueView() {
+  const c = S.iss; const sevL = ['Легко', 'Помірно', 'Сильно'];
+  const danger = c.sev === 3 || ((c.symptoms.has('Біль у животі') || c.symptoms.has('Блювання')) && c.sev >= 2);
+  const ex = checkinOf(mjd(), 'day');
+  return mjHead('Що не так?', 'день без запису = все добре') + dayBar() + `
+    ${ex && (ex.symptoms?.length || ex.severity) ? `<div class="panel" style="gap:4px"><small style="color:var(--muted)">Уже записано за цей день</small><b>${esc((ex.symptoms || []).join(', ') || '—')}${ex.severity ? ' · ' + ['', 'легко', 'помірно', 'сильно'][ex.severity] : ''}</b></div>` : ''}
+    <div class="panel"><div class="chips">${SYMPTOMS.map((s) => `<button type="button" class="opt ${c.symptoms.has(s) ? 'on' : ''}" data-a="isssym" data-v="${esc(s)}">${esc(s)}</button>`).join('')}</div></div>
+    <div class="panel"><h3>Наскільки сильно?</h3><div class="seg">${sevL.map((l, i) => `<button type="button" class="${c.sev === i + 1 ? 'on' : ''}" data-a="isssev" data-v="${i + 1}">${l}</button>`).join('')}</div></div>
+    ${danger ? '<div class="panel warn"><b>Будь уважна</b><p>Сильний постійний біль у животі (особливо з віддачею в спину), багаторазове блювання, неможливість пити, сильне запаморочення або дуже мало сечі — звернись до лікаря терміново.</p></div>' : ''}
+    <div class="panel"><label class="lbl">Коментар (не обовʼязково)<textarea rows="2" data-issnote placeholder="напр. після жирної їжі">${esc(c.note)}</textarea></label>
+      <button class="btn" data-a="isssave">Записати</button></div>`;
+}
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-a]'); if (!el || !el.dataset.a.startsWith('iss')) return;
+  const a = el.dataset.a;
+  if (a === 'issopen') return openIssue(el.dataset.day);
+  const c = S.iss; if (!c) return;
+  if (a === 'isssym') { const v = el.dataset.v; if (c.symptoms.has(v)) c.symptoms.delete(v); else c.symptoms.add(v); render(); }
+  else if (a === 'isssev') { const v = Number(el.dataset.v); c.sev = c.sev === v ? null : v; render(); }
+  else if (a === 'isssave') {
+    if (!c.symptoms.size && !c.note.trim()) return toast('Вибери, що турбує');
+    const day = mjd(); const ex = checkinOf(day, 'day') || {};
+    const row = { day, slot: 'day', symptoms: [...new Set([...(ex.symptoms || []), ...c.symptoms])], severity: Math.max(ex.severity || 0, c.sev || 1),
+      appetite: c.symptoms.has('Немає апетиту') ? 2 : ex.appetite ?? null, energy: ex.energy ?? null, protein: ex.protein ?? null,
+      note: [ex.note, c.note.trim()].filter(Boolean).join(' · ') || null };
+    const { data, error } = await sb.from('checkins').upsert(row, { onConflict: 'user_id,day,slot' }).select().single();
+    if (error) return toast('Не вдалося зберегти: ' + error.message);
+    S.mj.checkins = S.mj.checkins.filter((x) => !(x.day === day && x.slot === 'day')).concat(data);
+    S.iss = null; leaveMj(); render(); window.scrollTo(0, 0); toast('Записала');
+  }
+});
+document.addEventListener('input', (e) => { if (e.target.dataset && 'issnote' in e.target.dataset && S.iss) S.iss.note = e.target.value; });
+function issuesHtml() {
+  const t = todayStr(); const from = shiftDay(t, -13);
+  const byDay = {};
+  for (const c of S.mj.checkins) { if (c.day < from || c.day > t) continue; if (!(c.symptoms?.length) && !(c.severity > 0)) continue; (byDay[c.day] ||= []).push(c); }
+  const ds = Object.keys(byDay).sort().reverse();
+  const inj = injMed();
+  const rows = ds.map((d) => { const cs = byDay[d]; const sy = [...new Set(cs.flatMap((c) => c.symptoms || []))]; const sev = Math.max(...cs.map((c) => c.severity || 0));
+    let after = ''; if (inj) { for (let i = 0; i <= 6; i++) { const r = S.intakes.get(k(inj.id, shiftDay(d, -i))); if (r?.status === 'taken') { after = i === 0 ? ' · день уколу' : ` · ${i} дн. після уколу`; break; } } }
+    const note = cs.map((c) => c.note).filter(Boolean).join(' · ');
+    return `<div class="mrow"><span class="f"><b>${esc(sy.join(', ') || 'Самопочуття')}${sev ? ' · ' + ['', 'легко', 'помірно', 'сильно'][sev] : ''}</b><small>${esc(fmtDay(d, { weekday: 'short', day: 'numeric', month: 'short' }))}${esc(after)}${note ? ' · ' + esc(note) : ''}</small></span><i class="sev s${sev}"></i>${cs.length === 1 ? `<button class="shx" data-a="mjckdel" data-id="${cs[0].id}" aria-label="Видалити">✕</button>` : ''}</div>`; }).join('');
+  return `<div class="sec"><h2>Самопочуття</h2><span class="tip">не відмічено = все добре</span></div>
+    <div class="panel" style="gap:4px">${rows || '<p style="margin:0">За 2 тижні скарг немає.</p>'}
+      ${ds.length && ds.length < 14 ? `<div class="okline">Інші ${14 - ds.length} дн. — без скарг</div>` : ''}
+      <button class="btn warnbtn" data-a="issopen">+ Щось не так</button></div>`;
 }

@@ -1,7 +1,7 @@
 // Простий service worker: оболонка додатку з кешу, щоб відкривався миттєво.
 // Дані завжди беруться з мережі (Supabase).
-const CACHE = 'moi-liky-v23';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+const CACHE = 'moi-liky-v24';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'img/jelly.jpg', 'img/peptide.jpg', 'img/iunik.jpg', 'img/mask.jpg', 'img/bubble.jpg'];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' — брати файли з мережі, а не зі старого кешу браузера
