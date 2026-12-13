@@ -188,6 +188,17 @@ async function weeklySummary(u: any, meds: Med[], today: string) {
 }
 
 // ---------- cron tick ----------
+
+function carePlanText(day: string, start: string, part: string) {
+  const dow = new Date(day + "T00:00:00Z").getUTCDay();
+  const ph2 = Math.floor((Date.parse(day + "T00:00:00Z") - Date.parse(start + "T00:00:00Z")) / 604800000) >= 3;
+  if (part === "morning") return "Jelly → Booster 3 хв → MC 2 хв → крем → SPF";
+  if (dow === 6) return "маска Centella → Mask Mode 10 хв → крем";
+  if (ph2 && (dow === 2 || dow === 5)) return "Bubble Serum → крем (без апарата)";
+  if (dow === 2 || dow === 4 || dow === 0) return (ph2 && dow === 0 ? "Air Shot 3 хв → " : "") + "Peptide → Dual 5 хв → крем";
+  return "Beta-Glucan → Booster 5 хв → крем";
+}
+
 async function tick() {
   const { data: users } = await sb.from("settings").select("*");
   let sent = 0;
@@ -219,6 +230,22 @@ async function tick() {
       }
     }
 
+
+    if (u.care_reminders !== false) {
+      const start = String(u.care_start ?? "2026-12-12").slice(0, 10);
+      const times: string[] = u.care_times?.length === 2 ? u.care_times : ["10:30", "22:30"];
+      for (const [i, part, name] of [[0, "morning", "ранок"], [1, "evening", "вечір"]] as const) {
+        if (L.day < start) break;
+        const t = toMin(times[i]); if (L.min < t || L.min > t + 120) continue;
+        const { data: has } = await sb.from("care_logs").select("id").eq("user_id", u.user_id).eq("day", L.day).eq("part", part).maybeSingle();
+        if (has) continue;
+        const { data: ins } = await sb.from("checkin_reminders").upsert({ user_id: u.user_id, day: L.day, slot: "care_" + part }, { onConflict: "user_id,day,slot", ignoreDuplicates: true }).select();
+        if (!ins?.length) continue;
+        const plan = carePlanText(L.day, start, part); const url = `${APP_URL}?care=${part}`;
+        sent += await notify(C, "main", { title: `Догляд · ${name}`, body: plan, tag: `care|${L.day}|${part}`, url },
+          { text: `<b>Догляд · ${name}</b>\n${esc(plan)}`, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Зробила", callback_data: `c|${part}|${L.day}|d` }, { text: "Пропустила", callback_data: `c|${part}|${L.day}|s` }], [{ text: "Відкрити план", url }]] } });
+      }
+    }
     const { data: meds } = await sb.from("meds").select("*").eq("user_id", u.user_id).eq("active", true);
     const ids = (meds ?? []).map((m) => m.id);
     if (!ids.length) continue;
@@ -370,6 +397,14 @@ async function onCallback(cq: any) {
   const [act, medId, day, doseStr] = String(cq.data ?? "").split("|");
   const st = await userByChat(chatId);
   if (!st) { await tg("answerCallbackQuery", { callback_query_id: cq.id, text: "Немає доступу" }); return; }
+  if (act === "c") {
+    const part = medId, status = doseStr === "s" ? "skipped" : "done";
+    const { error } = await sb.from("care_logs").upsert({ user_id: st.user_id, day, part, status, done_at: new Date().toISOString() }, { onConflict: "user_id,day,part" });
+    const line = error ? "Не вдалося зберегти — відміть у додатку" : status === "done" ? `✅ Відмічено о ${local(st.tz).hm}` : "Записала як пропуск";
+    await tg("editMessageText", { chat_id: chatId, message_id: cq.message.message_id, parse_mode: "HTML", text: `${cq.message?.text ? esc(cq.message.text) : "Догляд"}\n\n${line}`, reply_markup: { inline_keyboard: [[{ text: "Відкрити додаток", url: APP_URL }]] } });
+    await tg("answerCallbackQuery", { callback_query_id: cq.id, text: error ? "Помилка" : "Готово" });
+    return;
+  }
   const { data: m } = await sb.from("meds").select("*").eq("id", medId).eq("user_id", st.user_id).maybeSingle();
   if (!m) { await tg("answerCallbackQuery", { callback_query_id: cq.id, text: "Не знайдено" }); return; }
   const L = local(st.tz);

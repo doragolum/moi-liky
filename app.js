@@ -523,7 +523,8 @@ function settingsView() {
         <small style="font-weight:500;color:var(--muted)">${route === 'push_main' ? 'Звичайні нагадування — на телефон; повтори, пропуски, «можна їсти» і підсумки — у Telegram.' : route === 'tg_main' ? 'Усе — в Telegram; на телефон лише якщо Telegram недоступний.' : 'Кожне нагадування — і на телефон, і в Telegram.'}</small></div>` : ''}
     </div>
     <div class="panel"><h3>Нагадування</h3>
-      <div class="nrow"><span>Самопочуття 3 рази на день<small>${slotTimes().join(', ')}</small></span>${sw(st.checkin_reminders, 'cktoggle', 'Самопочуття')}</div>
+      <div class="nrow"><span>Догляд за обличчям<small>ранок і вечір</small></span>${sw(st.care_reminders !== false, 'caretoggle', 'Догляд')}</div>
+      ${st.care_reminders !== false ? `<div class="opts"><label class="lbl">Ранок<input type="time" data-caretime="0" value="${esc(careTimes()[0])}"></label><label class="lbl">Вечір<input type="time" data-caretime="1" value="${esc(careTimes()[1])}"></label></div>` : ''}
       <div class="nrow"><span>«Можна їсти»<small>через 2 год після ліків «до їжі»</small></span>${sw(st.eat_reminder, 'eattoggle', 'Можна їсти')}</div>
       <div class="nrow"><span>Тижневий підсумок<small>щонеділі о 20:00</small></span>${sw(st.summary_enabled, 'sumtoggle', 'Підсумок')}</div>
     </div>
@@ -583,6 +584,8 @@ const ICON_CHECK_L = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none
 
 function openQuickFromUrl(href) {
   let u; try { u = new URL(href || location.href); } catch (_) { return; }
+  const cpart = u.searchParams.get('care');
+  if (cpart === 'morning' || cpart === 'evening') { history.replaceState(null, '', location.pathname); S.sheet = null; renderSheet(); S.view = 'care'; S.careSub = null; S.careDay = null; S.carePart = cpart; render(); window.scrollTo(0, 0); return; }
   const cslot = u.searchParams.get('c');
   if (cslot && SLOTS.some((x) => x.id === cslot)) { history.replaceState(null, '', location.pathname); S.sheet = null; renderSheet(); S.mjDay = null; S.mjFrom = null; openCheckin(cslot); return; }
   const id = u.searchParams.get('q'); if (!id) return;
@@ -1259,6 +1262,7 @@ document.addEventListener('click', async (e) => {
   else if (a === 'route') updateSettings({ notify_route: el.dataset.v });
   else if (a === 'eattoggle') updateSettings({ eat_reminder: !S.settings.eat_reminder });
   else if (a === 'sumtoggle') updateSettings({ summary_enabled: !S.settings.summary_enabled });
+  else if (a === 'caretoggle') updateSettings({ care_reminders: S.settings.care_reminders === false });
   else if (a === 'cktoggle') updateSettings({ checkin_reminders: !S.settings.checkin_reminders });
   else if (a === 'report') { S.view = 'report'; S.reportWeeks = S.reportWeeks || 4; render(); window.scrollTo(0, 0); }
   else if (a === 'rweeks') { S.reportWeeks = Number(el.dataset.v); render(); }
@@ -1372,7 +1376,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   else if (ev === 'INITIAL_SESSION' && !booted) { booted = true; boot(session); }
 });
 
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 // ---- тема: light / dark / auto ----
 const THEME_KEY = 'moi-liky-theme';
 const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { return 'light'; } };
@@ -1436,6 +1440,8 @@ function careFace(key, w = 80) {
     <path d="M34 68q6 4 12 0" stroke="#d9a6a6" stroke-width="2" fill="none"/>${inner}</svg>`;
 }
 
+const careTimes = () => S.settings?.care_times?.length === 2 ? S.settings.care_times : ['10:30', '22:30'];
+document.addEventListener('change', (e) => { const i = e.target.dataset?.caretime; if (i == null || !e.target.value) return; const t = [...careTimes()]; t[Number(i)] = e.target.value.slice(0, 5); updateSettings({ care_times: t }); });
 const careStart = () => S.settings?.care_start || '2026-12-12';
 const careWeekN = (day) => Math.floor((parseYmd(day) - parseYmd(careStart())) / 604800000);
 const WASH = { t: 'text', title: 'Вмивання', sub: 'Ваш засіб · тепла вода · промокнути рушником' };
