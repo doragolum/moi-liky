@@ -1581,6 +1581,7 @@ function careLogView() {
 }
 
 function careTodayHtml(day) {
+  if (day < careStart()) return '';
   const p = carePlan(day); const today = todayStr();
   const card = (id, l) => { const lg = careLog(day, id); return `<button class="ccard ${lg ? lg.status : ''}" data-a="careopen" data-day="${day}" data-part="${id}"><span class="row"><b>${l}</b>${lg?.status === 'done' ? ICON_CHECK : lg ? '<small>пропуск</small>' : p[id].steps.filter((s) => s.t === 'dev').map((s) => `<i style="background:${CARE_MODES[s.m].color}"></i>`).join('')}</span><small>${esc(careSummary(p[id]))}</small></button>`; };
   return `<div class="sec"><h2>Догляд</h2></div><div class="ccards">${card('morning', 'Ранок')}${card('evening', 'Вечір')}</div>`;
@@ -1611,7 +1612,7 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-a]'); if (!el || !el.dataset.a.startsWith('care') && el.dataset.a !== 'ctimer') return;
   const a = el.dataset.a; const today = todayStr();
   const day = S.careDay || today; const partId = S.carePart || careDefaultPart();
-  if (a === 'careopen') { S.view = 'care'; S.careSub = null; S.careDay = el.dataset.day && el.dataset.day !== today ? el.dataset.day : null; if (el.dataset.part) S.carePart = el.dataset.part; render(); window.scrollTo(0, 0); }
+  if (a === 'careopen') { const od = el.dataset.day && el.dataset.day > careStart() ? el.dataset.day : careStart(); S.view = 'care'; S.careSub = null; S.careDay = od !== today ? od : null; if (el.dataset.part) S.carePart = el.dataset.part; render(); window.scrollTo(0, 0); }
   else if (a === 'carepart') { S.carePart = el.dataset.v; render(); }
   else if (a === 'careday') setCareDay(shiftDay(day, Number(el.dataset.v)));
   else if (a === 'caretick') { const key = day + '|' + partId; const t = (S.careTicks ||= {})[key] ||= []; const i = Number(el.dataset.i); const j = t.indexOf(i); if (j >= 0) t.splice(j, 1); else t.push(i); render(); }
