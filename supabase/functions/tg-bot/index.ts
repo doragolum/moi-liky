@@ -192,10 +192,10 @@ async function weeklySummary(u: any, meds: Med[], today: string) {
 function carePlanText(day: string, start: string, part: string) {
   const dow = new Date(day + "T00:00:00Z").getUTCDay();
   const ph2 = Math.floor((Date.parse(day + "T00:00:00Z") - Date.parse(start + "T00:00:00Z")) / 604800000) >= 3;
-  if (part === "morning") return "Jelly → Booster 3 хв → MC 2 хв → крем → SPF";
+  if (part === "morning") return "Jelly → Booster 5 хв → Relief Cream → MC 5 хв → крем → SPF";
   if (dow === 6) return "маска Centella → Mask Mode 10 хв → крем";
   if (ph2 && (dow === 2 || dow === 5)) return "Bubble Serum → крем (без апарата)";
-  if (dow === 2 || dow === 4 || dow === 0) return (ph2 && dow === 0 ? "Air Shot 3 хв → " : "") + "Peptide → Dual 5 хв → крем";
+  if (dow === 2 || dow === 4 || dow === 0) return ph2 && dow === 0 ? "Air Shot 5 хв → Beta-Glucan → Dual 5 хв → крем" : "Peptide → Dual 5 хв → крем";
   return "Beta-Glucan → Booster 5 хв → крем";
 }
 
