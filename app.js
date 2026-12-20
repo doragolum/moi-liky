@@ -268,9 +268,22 @@ function headerHtml() {
     </svg><span>${st.any}/${st.n}</span></div></header>`;
 }
 
+// понеділок тижня, в якому лежить день s
+const weekMon = (s) => shiftDay(s, -((parseYmd(s).getDay() + 6) % 7));
+function weekNavHtml() {
+  const today = todayStr(); const mon = weekMon(S.daySel || today); const sun = shiftDay(mon, 6);
+  const cur = mon === weekMon(today); const canPrev = shiftDay(mon, -1) >= startDay();
+  const a = parseYmd(mon), b = parseYmd(sun);
+  const lbl = cur ? 'Цей тиждень' : a.getMonth() === b.getMonth() ? `${a.getDate()} – ${b.getDate()} ${fmtDay(sun, { month: 'long', day: 'numeric' }).replace(/^\d+\s*/, '')}`
+    : `${fmtDay(mon, { day: 'numeric', month: 'long' })} – ${fmtDay(sun, { day: 'numeric', month: 'long' })}`;
+  return `<div class="wnav"><button data-a="wprev" ${canPrev ? '' : 'disabled'} aria-label="Попередній тиждень"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <b>${esc(lbl)}</b>
+    <button data-a="wnext" ${cur ? 'disabled' : ''} aria-label="Наступний тиждень"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>`;
+}
+
 function weekHtml() {
-  const d = new Date(); const dow = (d.getDay() + 6) % 7; const today = todayStr(); const first = startDay();
-  return `<div class="week">` + WD.map((l, i) => {
+  const today = todayStr(); const d = parseYmd(S.daySel || today); const dow = (d.getDay() + 6) % 7; const first = startDay();
+  return weekNavHtml() + `<div class="week">` + WD.map((l, i) => {
     const x = new Date(d); x.setDate(d.getDate() - dow + i); const s = ymd(x);
     const st = dayStatus(s); let dot = 'transparent';
     if (s < today && s >= first) dot = st.t === st.n ? '#1f8a5b' : st.any ? '#f2b544' : '#f0a58f';
@@ -330,6 +343,29 @@ function injHtml(m, day = todayStr()) {
     ${future ? `<span class="chip plan" style="background:#463d66;color:#fff">${planHM(m)}</span>` : `<button class="act ${r ? 'done' : ''}" data-a="open" data-id="${m.id}" data-day="${day}">${r ? 'Деталі' : 'Відмітити'}</button>`}</div>`;
 }
 
+// що лишилось невідміченим за останні 7 днів (без сьогодні і без того, що вже показує банер «пропущено»)
+const ACC = ['неділю', 'понеділок', 'вівторок', 'середу', 'четвер', 'пʼятницю', 'суботу'];
+function missedDays() {
+  const today = todayStr(); const first = startDay(); const out = [];
+  for (let i = 1; i <= 7; i++) {
+    const s = shiftDay(today, -i); if (s < first) break;
+    const ms = S.meds.filter((m) => dueOn(m, s) && !S.intakes.get(k(m.id, s))
+      && !(m.created_at && s < ymd(new Date(m.created_at))) && overdue(m)?.day !== s);
+    if (ms.length) out.push({ day: s, ms });
+  }
+  return out.slice(0, 3);
+}
+function missedHtml() {
+  return missedDays().map(({ day, ms }) => {
+    const t = fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' }).replace(/^./, (c) => c.toUpperCase());
+    return `<div class="miss"><div class="mh"><b>${esc(t)}</b><span>не відмічено: ${ms.length}</span></div>
+      ${ms.map((m) => `<div class="r"><span class="ico" style="background:${m.track_sites ? 'var(--accent-soft)' : tint(m.color)}">${m.track_sites ? ICON_SYR('#6c5ce7') : ICON_PILL(m.color)}</span>
+        <span class="t"><b>${esc(m.name)}</b><small>${m.track_sites ? 'укол · ' : ''}план ${planHM(m)}</small></span>
+        <button class="go" data-a="open" data-id="${m.id}" data-day="${day}" aria-label="Відмітити ${esc(m.name)} за ${esc(fmtDay(day, { weekday: 'long' }))}">Відмітити</button></div>`).join('')}
+      <div class="f"><button data-a="missskip" data-day="${day}">Пропустила</button><button class="open" data-a="wpick" data-day="${day}">Відкрити ${ACC[parseYmd(day).getDay()]}</button></div></div>`;
+  }).join('');
+}
+
 function todayView() {
   const today = todayStr(); const day = S.daySel || today;
   const ms = dayMeds(day);
@@ -364,7 +400,8 @@ function todayView() {
   const extra = (!future ? careTodayHtml(day) : '') + (!future ? `<div class="two" style="margin:10px 22px 0">
       <button class="chipbtn" data-a="nav" data-v="mj"><b>Мунджаро</b><small>${nxi ? esc((nxi.until === 0 ? 'сьогодні' : nxi.until === 1 ? 'завтра' : fmtDay(nxi.day, { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + suggestSite(inj0).toLowerCase()) : 'укол відмічено'}</small></button>
       <button class="chipbtn warnc" data-a="issopen" data-day="${day}"><b>Щось не так?</b><small>${(S.mj?.checkins || []).some((c) => c.day === day && (c.symptoms?.length || c.severity > 0)) ? 'вже є запис' : 'нудота, біль, апетит…'}</small></button></div>` : '');
-  return headerHtml() + weekHtml() + next + late + low +
+  const miss = isToday ? missedHtml() : '';
+  return headerHtml() + weekHtml() + miss + next + late + low +
     `<div class="sec"><h2>${esc(title)}</h2>${tip ? `<span class="tip">${tip}</span>` : ''}</div>
      <div class="list">${pills.map((m) => medCardHtml(m, day)).join('')}</div>` + inj.map((m) => injHtml(m, day)).join('') + empty + extra + back;
 }
@@ -1267,7 +1304,18 @@ document.addEventListener('click', async (e) => {
   else if (a === 'report') { S.view = 'report'; S.reportWeeks = S.reportWeeks || 4; render(); window.scrollTo(0, 0); }
   else if (a === 'rweeks') { S.reportWeeks = Number(el.dataset.v); render(); }
   else if (a === 'print') window.print();
-  else if (a === 'wpick') { const d = el.dataset.day; S.daySel = d && d !== todayStr() ? d : null; render(); }
+  else if (a === 'wpick') { const d = el.dataset.day; S.daySel = d && d !== todayStr() ? d : null; render(); if (S.daySel) window.scrollTo(0, 0); }
+  else if (a === 'wprev' || a === 'wnext') {
+    // попередній тиждень відкривається на неділі; наступний — на неділі або на сьогодні, якщо це поточний тиждень
+    const today = todayStr(); const mon = weekMon(S.daySel || today);
+    const d = a === 'wprev' ? shiftDay(mon, -1) : shiftDay(mon, 13);
+    S.daySel = a === 'wnext' && weekMon(d) === weekMon(today) ? null : d; render();
+  }
+  else if (a === 'missskip') {
+    const day = el.dataset.day; const x = missedDays().find((v) => v.day === day); if (!x) return;
+    for (const m of x.ms) await saveIntake(m, day, { status: 'skipped', taken_at: null, dose: null, site: null, note: null });
+    toast(`Пропуск за ${ACC[parseYmd(day).getDay()]} записано`, async () => { S.toast = null; renderToast(); for (const m of x.ms) await deleteIntake(m, day); });
+  }
   else if (a === 'edopen') openEditor(el.dataset.id);
   else if (a === 'ednew') openEditor(null);
   else if (a === 'edclose') { S.ed = null; renderEditor(); }
@@ -1376,7 +1424,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   else if (ev === 'INITIAL_SESSION' && !booted) { booted = true; boot(session); }
 });
 
-const APP_VERSION = 31;
+const APP_VERSION = 32;
 // ---- тема: light / dark / auto ----
 const THEME_KEY = 'moi-liky-theme';
 const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { return 'light'; } };

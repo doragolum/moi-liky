@@ -398,3 +398,22 @@ html[data-theme=dark] .nav{border-top:1px solid var(--line)}
 .oar{color:var(--muted)}
 .alw{display:flex;gap:8px;line-height:1.45}.alw i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--warn-ink);margin-top:8px}
 html[data-theme=dark] .cchip.on{box-shadow:inset 0 0 0 2px var(--lime)}
+
+/* тижні: стрілки біля смуги днів */
+.wnav{margin:6px 22px 2px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wnav b{font-size:15px;font-weight:800}
+.wnav button{width:44px;height:44px;border:0;border-radius:50%;background:var(--card);color:var(--plum);display:flex;align-items:center;justify-content:center;box-shadow:0 1px 2px rgba(43,37,64,.08)}
+.wnav button:disabled{visibility:hidden}
+html[data-theme=dark] .wnav button{color:var(--ink);box-shadow:none}
+/* картка «не відмічено» за минулі дні */
+.miss{margin:12px 22px 0;padding:14px;border-radius:24px;background:var(--warn-soft);color:var(--warn-ink);display:flex;flex-direction:column;gap:8px}
+.miss .mh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.miss .mh b{font-size:16px;font-weight:800}.miss .mh span{font-size:13px;font-weight:800}
+.miss .r{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.75);border-radius:16px;padding:8px 8px 8px 10px;color:var(--ink)}
+.miss .ico{width:36px;height:36px;border-radius:12px}
+.miss .t{flex:1;min-width:0;display:flex;flex-direction:column}.miss .t b{font-size:15px;font-weight:800}.miss .t small{font-size:12px;color:var(--warn-ink)}
+.miss .go{border:0;background:var(--plum);color:#fff;font-size:14px;font-weight:800;padding:0 16px;min-height:44px;border-radius:999px;flex:none}
+.miss .f{display:flex;justify-content:space-between;gap:8px}
+.miss .f button{border:0;background:transparent;color:var(--warn-ink);font-size:14px;font-weight:800;min-height:44px;padding:0 4px}
+.miss .f button.open{color:var(--accent-ink)}
+html[data-theme=dark] .miss .r{background:var(--card)}
