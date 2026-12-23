@@ -143,7 +143,7 @@ button{cursor:pointer}
 /* sheet */
 .ov{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;animation:fade .15s ease;background:rgba(20,18,30,.45);transition:background .2s ease}
 .ov .bg{flex:1;border:0;padding:0;background:transparent}
-.sh{background:var(--card);border-radius:28px 28px 0 0;padding:16px 20px calc(22px + var(--safe-b));display:flex;flex-direction:column;gap:14px;max-height:88vh;overflow:auto;width:100%;max-width:480px;margin:0 auto;animation:up .2s ease}
+.sh{background:var(--card);border-radius:28px 28px 0 0;padding:16px 20px calc(22px + var(--safe-b));display:flex;flex-direction:column;gap:14px;max-height:88vh;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;width:100%;max-width:480px;margin:0 auto;animation:up .2s ease}
 .shh{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .shx{flex-shrink:0;width:40px;height:40px;border:0;border-radius:12px;background:var(--soft);color:var(--muted2);display:flex;align-items:center;justify-content:center}
 .sh .grab{align-self:center;width:40px;height:5px;border-radius:3px;background:var(--grab)}
@@ -417,3 +417,69 @@ html[data-theme=dark] .wnav button{color:var(--ink);box-shadow:none}
 .miss .f button{border:0;background:transparent;color:var(--warn-ink);font-size:14px;font-weight:800;min-height:44px;padding:0 4px}
 .miss .f button.open{color:var(--accent-ink)}
 html[data-theme=dark] .miss .r{background:var(--card)}
+
+/* ---- v33: вікна не їздять убік + доза ---- */
+.sh>*{min-width:0;max-width:100%;flex-shrink:0}
+.sh input,.sh select{min-width:0;max-width:100%}
+.opts input,.opts select{width:100%}
+.opts.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.stock label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;font-weight:600;color:var(--muted)}
+.opt.big{min-height:54px;font-size:16px}
+.btn:disabled{background:var(--soft2);color:var(--muted)}
+.mgp{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--plum2);color:#fff;font-size:13px;font-weight:800;margin-left:4px;white-space:nowrap}
+.newd{align-self:flex-start;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--lime);color:#1f1d2b}
+.newd.lg{font-size:14px;padding:8px 12px}
+.cell{position:relative}
+.cell.inj{margin:0;color:var(--ink)}
+.cell.inj.today{color:#fff}
+.mgc{position:absolute;top:-6px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--lime);color:#1f1d2b;font-style:normal;font-size:11px;font-weight:800;line-height:18px;text-align:center}
+.mgc.in{position:static}
+.lime{color:var(--lime)}
+.dtop{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dnow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dnow small{font-size:12px;font-weight:600;color:var(--muted)}
+.dnow b{font-size:40px;line-height:1.05;font-weight:800;letter-spacing:-.03em;color:var(--ink)}
+.dnow b i{font-style:normal;font-size:17px;font-weight:700;letter-spacing:0;color:var(--muted);margin-left:5px}
+.dnew{min-height:46px;font-size:15px;flex-shrink:0}
+.pen{display:flex;align-items:center;gap:10px}
+.pen small{font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
+.pb{flex:1;display:flex;gap:4px}
+.pb i{flex:1;height:8px;border-radius:4px;background:var(--accent)}
+.pb i.u{background:var(--track)}
+.stairs{display:flex;align-items:flex-end;gap:10px;padding:12px 12px 8px;border-radius:16px;background:var(--soft)}
+.sg{display:flex;flex-direction:column;gap:5px;min-width:26px;max-width:150px}
+.sg .cs{display:flex;align-items:flex-end;gap:4px}
+.sg .cs i{flex:1;min-width:0;border-radius:6px;background:#a99bff}
+.sg.cur .cs i{background:var(--accent)}
+.sg .cs i.pl{background:transparent;border:2px dashed #a99bff;box-sizing:border-box}
+.sg small{font-size:12px;font-weight:800;color:var(--muted2);text-align:center;white-space:nowrap}
+.dlist .drw:first-child{border-top:0}
+.drw{min-height:52px}
+.drw .f b{font-size:16px;display:flex;align-items:center;gap:8px}
+.tagd{font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink)}
+.tagd.on{background:var(--accent);color:#fff}
+.doserow{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 14px;border-radius:14px;border:2px solid var(--line);background:var(--card);text-align:left;color:var(--ink);width:100%}
+.doserow b{font-size:20px;font-weight:800;white-space:nowrap}
+.doserow span{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.doserow small{font-size:12px;font-weight:600;color:var(--muted)}
+.doserow small.nx{color:var(--accent-ink)}
+.doserow em{font-style:normal;font-size:14px;font-weight:700;color:var(--accent-ink)}
+.stp{display:grid;grid-template-columns:44px 36px 44px;align-items:center;width:124px;flex:none}
+.stp button{flex:none;width:44px;height:44px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-size:20px;font-weight:700;color:var(--ink);padding:0}
+.stp button:disabled{opacity:.35}
+.stp b{text-align:center;font-size:18px;font-weight:800}
+.late.inl{margin:0;padding:14px}
+.late.inl .nrow{font-size:14px;color:inherit}
+.linkb{border:0;background:transparent;padding:6px 0;font-size:13px;font-weight:700;color:var(--accent-ink)}
+.mgbox{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:46px;padding:8px 14px;border-radius:14px;background:var(--soft)}
+.mgbox b{font-size:18px;font-weight:800;color:var(--ink)}
+.mgbox .newd{align-self:center}
+.zones .opt{min-height:54px}
+.opt small.was{color:var(--muted)}
+.ov.still,.ov.still .sh{animation:none}
+.lastz{width:100%;border:0;margin-bottom:12px;padding:14px 16px;border-radius:22px;background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(31,29,43,.06);display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left}
+.lastz span{display:flex;flex-direction:column;gap:3px;min-width:0}
+.lastz small{font-size:12px;font-weight:600;color:var(--muted)}
+.lastz b{font-size:16px;font-weight:800}
+.lastz em{font-style:normal;font-size:14px;font-weight:700;color:var(--accent-ink)}
+html[data-theme=dark] .lastz{box-shadow:none}

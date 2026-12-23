@@ -90,7 +90,7 @@ async function loadAll() {
   S.meds = meds || [];
   S.intakes = new Map((ints || []).map((r) => [k(r.med_id, r.day), r]));
   S.settings = st;
-  await Promise.all([loadMj(), loadCare()]);
+  await Promise.all([loadMj(), loadCare(), loadDoses()]);
 }
 
 async function ensureSeed() {
@@ -138,6 +138,15 @@ async function saveIntake(med, day, patch) {
   render();
 }
 
+// змінити лише зону записаного уколу: час, доза, коментар і джерело лишаються
+async function fixSite(m, r, site) {
+  const old = r.site; const row = (z) => ({ status: r.status, taken_at: r.taken_at, dose: r.dose ?? null, dose_mg: r.dose_mg ?? null, note: r.note ?? null, source: r.source, site: z });
+  if (S.sheet?.day === r.day) S.sheet.site = site;
+  await saveIntake(m, r.day, row(site));
+  if (S.intakes.get(k(m.id, r.day))?.site !== site) return;
+  toast(`Зона: ${site.toLowerCase()}`, async () => { S.toast = null; renderToast(); if (S.sheet?.day === r.day) S.sheet.site = old; await saveIntake(m, r.day, row(old)); });
+}
+
 async function deleteIntake(med, day) {
   const prev = S.intakes.get(k(med.id, day));
   S.intakes.delete(k(med.id, day));
@@ -167,6 +176,46 @@ function overdue(m) {
 // скільки днів до наступного планового прийому після сьогодні
 function daysToNext(m) { const t = new Date(parseYmd(todayStr())); t.setDate(t.getDate() + 1); const n = nextDue(m, ymd(t)); return n ? n.until + 1 : null; }
 
+// ---------- дози уколу: кожен рядок dose_steps — «з цього дня така доза» (або нова ручка на тій самій дозі) ----------
+const MG = [2.5, 5, 7.5, 10, 12.5, 15];
+const mgn = (v) => String(Number(v)).replace('.', ',');
+const mgs = (v) => mgn(v) + ' мг';
+const plural = (n, a, b, c) => { const x = n % 100, y = n % 10; return x > 10 && x < 20 ? c : y === 1 ? a : y > 1 && y < 5 ? b : c; };
+const nInj = (n) => `${n} ${plural(n, 'укол', 'уколи', 'уколів')}`;
+async function loadDoses() {
+  const { data, error } = await sb.from('dose_steps').select('*').order('start_day');
+  if (!error) S.doses = data || [];
+}
+const stepsOf = (m) => (S.doses || []).filter((d) => d.med_id === m.id).sort((a, b) => a.start_day < b.start_day ? -1 : 1);
+function stepOn(m, day) { const st = stepsOf(m); let c = null; for (const d of st) if (d.start_day <= day) c = d; return c || st[0] || null; }
+const mgOn = (m, day = todayStr()) => Number(stepOn(m, day)?.dose_mg ?? S.settings?.mj_dose_mg ?? 2.5);
+const takenOf = (m) => [...S.intakes.values()].filter((r) => r.med_id === m.id && r.status === 'taken').sort((a, b) => a.day < b.day ? -1 : 1);
+// сусідні кроки з тією самою дозою (нова ручка) — це один період
+function doseGroups(m) {
+  const gs = [];
+  for (const d of stepsOf(m)) { const l = gs[gs.length - 1]; if (l && l.mg === Number(d.dose_mg)) l.steps.push(d); else gs.push({ mg: Number(d.dose_mg), from: d.start_day, steps: [d] }); }
+  const tk = takenOf(m);
+  gs.forEach((g, i) => { const end = gs[i + 1]?.from; g.taken = tk.filter((r) => (i === 0 || r.day >= g.from) && (!end || r.day < end)); });
+  return gs;
+}
+// перший укол на новій дозі (на найпершій дозі не показуємо)
+function firstOnDose(m, day) {
+  const gs = doseGroups(m); let i = -1; gs.forEach((g, j) => { if (g.from <= day) i = j; });
+  return i > 0 && !gs[i].taken.some((r) => r.day < day);
+}
+// ручка: скільки доз лишилось (лише якщо їх кількість вказано)
+function penOf(m, day = todayStr()) {
+  const d = stepsOf(m).filter((x) => x.start_day <= day).pop(); if (!d?.pen_doses) return null;
+  const used = takenOf(m).filter((r) => r.day >= d.start_day).length;
+  return { all: d.pen_doses, used: Math.min(used, d.pen_doses), left: Math.max(0, d.pen_doses - used) };
+}
+// найближчий день уколу, який ще не відмічено
+function nextOpen(m) {
+  const t = todayStr(); let n = nextDue(m, t);
+  if (n && S.intakes.get(k(m.id, n.day))) n = nextDue(m, shiftDay(n.day, 1));
+  return n?.day || t;
+}
+
 // залишок: stock_count на момент stock_set_at мінус прийняте після цього
 function dailyUse(m) {
   const per = Number(m.stock_per_dose || 1);
@@ -175,6 +224,7 @@ function dailyUse(m) {
   return per;
 }
 function stockOf(m) {
+  if (m.track_sites) { const p = penOf(m); if (!p || stepsOf(m).some((d) => d.start_day > todayStr())) return null; const du = dailyUse({ ...m, stock_per_dose: 1 }); return { left: p.left, days: p.left / du, low: p.left <= 1 }; }
   if (m.stock_count == null) return null;
   const since = m.stock_set_at ? new Date(m.stock_set_at).getTime() : 0; let used = 0;
   for (const r of S.intakes.values()) if (r.med_id === m.id && r.status === 'taken' && r.taken_at && new Date(r.taken_at).getTime() >= since) used += m.dose_options?.length && r.dose ? Number(r.dose) : Number(m.stock_per_dose || 1);
@@ -182,12 +232,17 @@ function stockOf(m) {
   return { left, days: du > 0 ? left / du : null, low: du > 0 && left / du <= (m.stock_alert_days ?? 7) };
 }
 const n1s = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
-function lastSite(med) {
+// before: враховувати лише уколи до цього дня (порада для вже записаного уколу)
+function lastSite(med, before = null) {
   let best = null;
-  for (const r of S.intakes.values()) if (r.med_id === med.id && r.site && r.status === 'taken' && (!best || r.day > best.day)) best = r;
+  for (const r of S.intakes.values()) if (r.med_id === med.id && r.site && r.status === 'taken' && (!before || r.day < before) && (!best || r.day > best.day)) best = r;
   return best;
 }
-function suggestSite(med) { const l = lastSite(med); return SITES[(l ? SITES.indexOf(l.site) + 1 : 0) % SITES.length]; }
+function zonesHtml(m, cur, act, before = null) {
+  const sug = suggestSite(m, before), ls = lastSite(m, before);
+  return `<div class="opts zones">${SITES.map((z) => `<button type="button" class="opt ${cur === z ? 'on' : ''}" aria-pressed="${cur === z}" data-a="${act}" data-v="${esc(z)}">${esc(z)}${z === sug ? `<small>${act === 'ssitefix' ? 'була порада' : 'радить застосунок'}</small>` : ls?.site === z ? '<small class="was">минулого разу</small>' : ''}</button>`).join('')}</div>`;
+}
+function suggestSite(med, before = null) { const l = lastSite(med, before); return SITES[(l ? SITES.indexOf(l.site) + 1 : 0) % SITES.length]; }
 
 function dayStatus(day) {
   const ms = dayMeds(day); let t = 0, any = 0;
@@ -335,11 +390,12 @@ function injHtml(m, day = todayStr()) {
   const done = r && r.status === 'taken'; const future = day > today;
   const when = day === today ? 'Сьогодні' : fmtDay(day, { weekday: 'long' }).replace(/^./, (c) => c.toUpperCase());
   let sub, site;
+  const mg = r?.dose_mg ?? mgOn(m, day); const first = firstOnDose(m, day);
   if (done) { sub = `Зроблено ${whenOf(r)}`; site = r.site || ''; }
   else if (r) { sub = `${when} — пропуск`; site = ''; }
-  else { sub = `${when}, ${planHM(m)} · ${m.dose_label}`; site = 'Місце: ' + suggestSite(m).toLowerCase(); }
+  else { sub = `${when}, ${planHM(m)}`; site = 'Порада: ' + suggestSite(m).toLowerCase(); }
   return `<div class="inj"><span class="ico">${ICON_SYR('#d8cffc')}</span>
-    <span class="txt" style="flex:1"><span class="nm">${esc(m.name)}</span><span class="sb">${esc(sub)}</span>${site ? `<span class="site">${esc(site)}</span>` : ''}</span>
+    <span class="txt" style="flex:1"><span class="nm">${esc(m.name)}${r && !done ? '' : ` <span class="mgp">${mgs(mg)}</span>`}</span><span class="sb">${esc(sub)}</span>${first && !(r && !done) ? '<span class="newd">нова доза</span>' : ''}${site ? `<span class="site">${esc(site)}</span>` : ''}</span>
     ${future ? `<span class="chip plan" style="background:#463d66;color:#fff">${planHM(m)}</span>` : `<button class="act ${r ? 'done' : ''}" data-a="open" data-id="${m.id}" data-day="${day}">${r ? 'Деталі' : 'Відмітити'}</button>`}</div>`;
 }
 
@@ -395,10 +451,12 @@ function todayView() {
   }
   // залишок закінчується
   const low = isToday ? activeMeds().map((m) => ({ m, st: stockOf(m) })).filter((x) => x.st?.low).map(({ m, st }) =>
-    `<button class="lowstock" data-a="edopen" data-id="${m.id}">Закінчується <b>${esc(m.name)}</b>: ${n1s(st.left)} ${esc(m.stock_unit || '')} · ~${Math.floor(st.days)} дн.</button>`).join('') : '';
+    m.track_sites
+    ? `<button class="lowstock" data-a="dsnew" data-id="${m.id}"><b>${esc(m.name)}</b>: ${st.left ? 'у ручці лишилась 1 доза' : 'ручка закінчилась. Відмітити нову ›'}</button>`
+    : `<button class="lowstock" data-a="edopen" data-id="${m.id}">Закінчується <b>${esc(m.name)}</b>: ${n1s(st.left)} ${esc(m.stock_unit || '')} · ~${Math.floor(st.days)} дн.</button>`).join('') : '';
   const inj0 = injMed(); const nxi = inj0 && !future ? nextDue(inj0) : null;
   const extra = (!future ? careTodayHtml(day) : '') + (!future ? `<div class="two" style="margin:10px 22px 0">
-      <button class="chipbtn" data-a="nav" data-v="mj"><b>Мунджаро</b><small>${nxi ? esc((nxi.until === 0 ? 'сьогодні' : nxi.until === 1 ? 'завтра' : fmtDay(nxi.day, { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + suggestSite(inj0).toLowerCase()) : 'укол відмічено'}</small></button>
+      <button class="chipbtn" data-a="nav" data-v="mj"><b>Мунджаро</b><small>${nxi ? esc((nxi.until === 0 ? 'сьогодні' : nxi.until === 1 ? 'завтра' : fmtDay(nxi.day, { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + mgs(mgOn(inj0, nxi.day)) + ' · ' + suggestSite(inj0).toLowerCase()) : 'укол відмічено'}</small></button>
       <button class="chipbtn warnc" data-a="issopen" data-day="${day}"><b>Щось не так?</b><small>${(S.mj?.checkins || []).some((c) => c.day === day && (c.symptoms?.length || c.severity > 0)) ? 'вже є запис' : 'нудота, біль, апетит…'}</small></button></div>` : '');
   const miss = isToday ? missedHtml() : '';
   return headerHtml() + weekHtml() + miss + next + late + low +
@@ -428,7 +486,8 @@ function historyView() {
     const injDone = S.meds.some((m) => { if (!m.track_sites) return false; const r = S.intakes.get(k(m.id, s)); return r && r.status === 'taken'; });
     const injPlan = S.meds.some((m) => m.track_sites && dueOn(m, s)) && s >= today;
     const cls = ['cell', s === today ? 'today' : s < today ? 'past' : 'future', s === sel && s !== today ? 'sel' : '', injDone ? 'inj' : injPlan ? 'injplan' : ''].join(' ');
-    cells.push(`<button class="${cls}" data-a="pick" data-day="${s}" ${s > today ? 'disabled' : ''} aria-label="${n} число"><span class="n">${n}</span><span class="ds">${dots.map((c) => `<i style="background:${c}"></i>`).join('')}</span></button>`);
+    const ds = S.meds.filter((m) => m.track_sites).map((m) => doseGroups(m).slice(1).find((g) => g.from === s)).find(Boolean);
+    cells.push(`<button class="${cls}" data-a="pick" data-day="${s}" ${s > today ? 'disabled' : ''} aria-label="${n} число"><span class="n">${n}</span><span class="ds">${dots.map((c) => `<i style="background:${c}"></i>`).join('')}</span>${ds ? `<em class="mgc">${mgn(ds.mg)}</em>` : ''}</button>`);
   }
   // streak
   let streak = 0; { const x = new Date(); { const st0 = dayStatus(today); if (st0.t !== st0.n) x.setDate(x.getDate() - 1); }
@@ -438,7 +497,7 @@ function historyView() {
   const rows = dayMeds(sel).map((m) => {
     const r = S.intakes.get(k(m.id, sel));
     let st, col;
-    if (r && r.status === 'taken') { st = whenOf(r) + (r.dose && m.dose_options?.length ? ` · ${r.dose} таб.` : '') + (r.site ? ` · ${r.site}` : ''); col = '#c6f36b'; }
+    if (r && r.status === 'taken') { st = whenOf(r) + (r.dose && m.dose_options?.length ? ` · ${r.dose} таб.` : '') + (r.dose_mg ? ` · ${mgs(r.dose_mg)}` : '') + (r.site ? ` · ${r.site}` : ''); col = '#c6f36b'; }
     else if (r) { st = 'пропуск'; col = '#d4cfe6'; }
     else { st = sel === today ? 'ще ні' : 'не відмічено'; col = sel === today ? '#d4cfe6' : '#ffb4a2'; }
     return `<button class="drow" data-a="open" data-id="${m.id}" data-day="${sel}"><span class="r"><i style="background:${m.color}"></i><span class="f">${esc(m.name)}</span><b style="color:${col}">${esc(st)}</b></span>${r && r.note ? `<span class="nt">${esc(r.note)}</span>` : ''}</button>`;
@@ -452,7 +511,7 @@ function historyView() {
        </div>
      ${statCards}
      <div class="cal"><div class="hd">${WD.map((w) => `<span>${w}</span>`).join('')}</div><div class="gr">${cells.join('')}</div>
-       <div class="legend">${legendMeds.map((m) => `<span><i style="background:${m.color}"></i>${esc(m.name)}</span>`).join('')}${hasInj ? '<span><i class="sq"></i>укол</span>' : ''}</div>
+       <div class="legend">${legendMeds.map((m) => `<span><i style="background:${m.color}"></i>${esc(m.name)}</span>`).join('')}${hasInj ? '<span><i class="sq"></i>укол</span><span><em class="mgc in">5</em>нова доза, мг</span>' : ''}</div>
        <div class="legend" style="padding-top:0">сіра крапка — пропуск · рожева — не відмічено</div></div>
      <div class="detail"><span class="t">${sel === today ? 'Сьогодні, ' : ''}${esc(fmtDay(sel, { weekday: 'long', day: 'numeric', month: 'long' }))}</span>${rows}
        <span class="help">Натисни на рядок, щоб відмітити або змінити.</span></div>`;
@@ -464,9 +523,9 @@ function medsView() {
     const nxt = nx ? (nx.until === 0 ? ' · сьогодні' : nx.until === 1 ? ' · завтра' : ' · наступний ' + fmtDay(nx.day, { day: 'numeric', month: 'long' })) : '';
     const st = stockOf(m);
     return `<button class="mrow mbtn ${m.active ? '' : 'paused'}" data-a="edopen" data-id="${m.id}"><i style="background:${m.color}"></i><span class="f"><b>${esc(m.name)}${m.active ? '' : ' · на паузі'}</b>
-      <small>${esc(m.dose_label)} · ${esc(schedLabel(m))}, ${planHM(m)}${esc(nxt)}</small>
+      <small>${esc(m.track_sites && stepsOf(m).length ? mgs(mgOn(m)) : m.dose_label)} · ${esc(schedLabel(m))}, ${planHM(m)}${esc(nxt)}</small>
       ${m.start_date ? `<small>з ${esc(fmtDay(m.start_date, { day: 'numeric', month: 'long', year: 'numeric' }))} · ${esc(sinceLabel(m.start_date))}</small>` : ''}
-      ${st ? `<small class="${st.low ? 'warnt' : ''}">Залишок: ${n1s(st.left)} ${esc(m.stock_unit || '')}${st.days != null ? ` · ~${Math.floor(st.days)} дн.` : ''}</small>` : ''}</span>
+      ${st ? `<small class="${st.low ? 'warnt' : ''}">${m.track_sites ? `У ручці: ${st.left} з ${penOf(m).all} доз` : `Залишок: ${n1s(st.left)} ${esc(m.stock_unit || '')}${st.days != null ? ` · ~${Math.floor(st.days)} дн.` : ''}`}</small>` : ''}</span>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>`;
   }).join('');
   return `<header class="head"><div><div class="date">Розклад і залишок</div><h1>Мої ліки</h1></div>
@@ -534,7 +593,7 @@ function reportView() {
       <h2>Звіт за ${esc(fmtDay(from, { day: 'numeric', month: 'long' }))} — ${esc(fmtDay(today, { day: 'numeric', month: 'long', year: 'numeric' }))}</h2>
       <h3>Регулярні ліки</h3>
       <table><tr><th>Препарат</th><th>Прийнято</th><th>Вчасно (±1 год)</th><th>Пропущено / не відмічено</th></tr>${medRows || '<tr><td colspan="4">Немає даних</td></tr>'}</table>
-      ${im ? `<h3>${esc(im.name)} — уколи</h3><table><tr><th>За планом</th><th>Фактично</th><th>Доза</th><th>Місце</th></tr>${injRows || '<tr><td colspan="4">Ще не було уколів</td></tr>'}</table>` : ''}
+      ${im ? `<h3>${esc(im.name)} — дози</h3><ul>${doseGroups(im).filter((g) => g.from <= today).map((g) => `<li><b>${mgs(g.mg)}</b> — ${esc(groupDates(g))}, ${nInj(g.taken.length)}</li>`).join('')}</ul><h3>${esc(im.name)} — уколи</h3><table><tr><th>За планом</th><th>Фактично</th><th>Доза</th><th>Місце</th></tr>${injRows || '<tr><td colspan="4">Ще не було уколів</td></tr>'}</table>` : ''}
       <h3>Вага й обʼєми</h3>
       <p>${wStart ? `Стартова вага: <b>${n1s(wStart)} кг</b>. ` : ''}${wLast != null ? `За період: ${n1s(wFirst)} → <b>${n1s(wLast)} кг</b> (${wLast - wFirst <= 0 ? '−' : '+'}${n1s(Math.abs(wLast - wFirst))} кг)${wStart ? `, від старту ${wLast - wStart <= 0 ? '−' : '+'}${n1s(Math.abs(wLast - wStart))} кг` : ''}.` : 'Зважувань за період немає.'}${st.weight_goal ? ` Ціль: ${n1s(Number(st.weight_goal))} кг.` : ''}</p>
       ${measRows ? `<table><tr><th>Обʼєм, см</th><th>Перший</th><th>Останній</th><th>Зміна</th></tr>${measRows}</table>` : ''}
@@ -672,11 +731,10 @@ function renderQuick() {
     const chips = m.note && !m.track_sites ? `<span class="chipx">${esc(m.note[0].toUpperCase() + m.note.slice(1))}</span>` : '';
     let sites = '';
     if (m.track_sites) {
-      const sug = suggestSite(m); const ls = lastSite(m);
-      sites = `<div class="lbl">Місце уколу · за чергуванням: ${esc(sug.toLowerCase())}<div class="opts">${SITES.map((s) => `<button class="opt ${q.site === s ? 'on' : ''}" data-a="qsite" data-v="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-        <span style="font-weight:500;font-size:12px;color:var(--muted)">${ls ? 'Минулого разу: ' + esc(ls.site) + ', ' + esc(fmtDay(ls.day, { day: 'numeric', month: 'long' })) : 'Перший укол — з нього почнеться історія місць'}</span></div>`;
+      sites = `<div class="lbl">Куди вколола?${zonesHtml(m, q.site, 'qsite', day)}</div>`;
     }
-    body = chips + quickInfo(m, day) + sites;
+    const fresh = m.track_sites && firstOnDose(m, day) ? `<span class="newd lg">Перший укол на новій дозі: ${mgs(mgOn(m, day))}</span>` : '';
+    body = chips + fresh + quickInfo(m, day) + sites;
     const now = hm(new Date());
     let main;
     if (m.track_sites) main = `<button class="p" data-a="qtake">${ICON_CHECK_L}Зробила · ${esc(q.site.toLowerCase())}</button>`;
@@ -690,7 +748,7 @@ function renderQuick() {
   root.innerHTML = `<div class="qk" role="dialog" aria-modal="true" aria-label="${esc(m.name)}"><div class="in">
     <div class="top"><span class="ban ${q.late ? 'late' : ''}">${ICON_CLOCK}${esc(ban)}</span><button class="x" data-a="qclose" aria-label="Закрити"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <div class="box"><div class="hd"><span class="big" style="background:${tint(m.color)}">${ico.replace('width="24" height="24"', 'width="32" height="32"')}</span>
-      <span><div class="nm">${esc(m.name)}</div><div class="pl">План ${plan} · ${esc(m.dose_label)}</div></span></div>${body}</div>
+      <span><div class="nm">${esc(m.name)}</div><div class="pl">План ${plan} · ${esc(m.track_sites ? mgs(r?.dose_mg ?? mgOn(m, day)) : m.dose_label)}</div></span></div>${body}</div>
     <div class="acts">${acts}</div></div></div>`;
 }
 
@@ -722,16 +780,17 @@ function renderSheet() {
   if (r && !sh.edit) {
     const t = r.status === 'skipped' ? 'Відмічено як пропуск' : `Відмічено ${ymd(new Date(r.taken_at)) !== r.day ? fmtDay(ymd(new Date(r.taken_at)), { weekday: 'long' }) + ' о ' + timeOf(r) + ' (із запізненням)' : 'о ' + timeOf(r)}` + (r.dose && m.dose_options?.length ? ` · ${r.dose} таб.` : '') + (r.site ? ` · ${r.site}` : '') + (r.dose_mg ? ` · ${String(r.dose_mg).replace('.', ',')} мг` : '');
     body = `<div class="done-box ${r.status === 'skipped' ? 'skip' : ''}">${esc(t)}${r.note ? '<br>' + esc(r.note) : ''}${r.source === 'telegram' ? '<br><small>через Telegram</small>' : ''}</div>
-      <button class="btn ghost" data-a="sedit">Змінити</button>
+      ${m.track_sites && r.status === 'taken' ? `<div class="lbl">Куди вколола? Тапни, щоб змінити${zonesHtml(m, r.site, 'ssitefix', day)}</div>` : ''}
+      <button class="btn ghost" data-a="sedit">${m.track_sites ? 'Змінити час, дозу чи коментар' : 'Змінити'}</button>
       <button class="btn link" data-a="sdel">Скасувати відмітку</button>`;
   } else {
     const doses = m.dose_options?.length ? `<div class="lbl">Скільки таблеток<div class="opts">${m.dose_options.map((n) => `<button class="opt ${sh.dose === n ? 'on' : ''}" data-a="sdose" data-v="${n}">${n} таблетки</button>`).join('')}</div></div>` : '';
-    const sug = m.track_sites ? suggestSite(m) : null; const ls = m.track_sites ? lastSite(m) : null;
-    const MG = [2.5, 5, 7.5, 10, 12.5, 15];
-    if (m.track_sites && sh.mg == null) sh.mg = r?.dose_mg ?? Number(S.settings?.mj_dose_mg ?? 2.5);
-    const mg = m.track_sites ? `<div class="lbl">Доза<div class="opts" style="grid-template-columns:repeat(3,minmax(0,1fr))">${MG.map((v) => `<button class="opt ${Number(sh.mg) === v ? 'on' : ''}" data-a="smg" data-v="${v}">${String(v).replace('.', ',')} мг</button>`).join('')}</div></div>` : '';
-    const sites = m.track_sites ? `<div class="lbl">Місце уколу<div class="opts">${SITES.map((s) => `<button class="opt ${sh.site === s ? 'on' : ''}" data-a="ssite" data-v="${esc(s)}">${esc(s)}${s === sug ? '<small>за чергуванням</small>' : ''}</button>`).join('')}</div>
-      <span style="font-weight:500;font-size:12px;color:var(--muted)">${ls ? 'Минулого разу: ' + esc(ls.site) + ', ' + esc(fmtDay(ls.day, { day: 'numeric', month: 'long' })) : 'Перший укол — з нього почнеться історія місць'}</span></div>` : '';
+    if (m.track_sites && sh.mg == null) sh.mg = Number(r?.dose_mg ?? mgOn(m, day));
+    const planMg = m.track_sites ? mgOn(m, day) : null;
+    const mg = !m.track_sites ? '' : `<div class="lbl"><div class="row"><span>Доза</span><button type="button" class="linkb" data-a="smgopen">${sh.mgOpen ? 'Сховати' : 'Інша доза'}</button></div>
+      ${sh.mgOpen ? `<div class="opts three">${MG.map((v) => `<button class="opt ${Number(sh.mg) === v ? 'on' : ''}" data-a="smg" data-v="${v}">${mgs(v)}${v === planMg ? '<small>за планом</small>' : ''}</button>`).join('')}</div>` : `<div class="mgbox"><b>${mgs(sh.mg)}</b>${firstOnDose(m, day) && Number(sh.mg) === planMg ? '<span class="newd">нова доза</span>' : ''}</div>`}</div>
+      ${Number(sh.mg) !== planMg ? `<div class="lbl">Це одноразово чи нова доза?<div class="opts"><button class="opt ${sh.mgStep ? '' : 'on'}" data-a="smgstep" data-v="0">Лише цей укол</button><button class="opt ${sh.mgStep ? 'on' : ''}" data-a="smgstep" data-v="1">Нова доза з цього дня</button></div></div>` : ''}`;
+    const sites = m.track_sites ? `<div class="lbl">Куди вколола?${zonesHtml(m, sh.site, 'ssite', day)}</div>` : '';
     const timeSel = day === today || sh.late
       ? `<div class="opts"><button class="opt ${sh.mode === 'now' ? 'on' : ''}" data-a="smode" data-v="now">Зараз · ${hm(new Date())}</button><button class="opt ${sh.mode === 'custom' ? 'on' : ''}" data-a="smode" data-v="custom">Вказати час</button></div>` : '';
     const timeIn = sh.mode === 'custom' ? `<label class="row">Коли<input type="time" data-in="time" value="${esc(sh.time)}"></label>` : '';
@@ -743,8 +802,10 @@ function renderSheet() {
       <button class="btn" data-a="ssave">${m.track_sites ? 'Відмітити укол' : 'Прийняла'} · ${tShow}</button>
       <button class="btn link" data-a="sskip">${day === today ? 'Пропускаю сьогодні' : 'Відмітити як пропуск'}</button>`;
   }
-  root.innerHTML = `<div class="ov" role="dialog" aria-modal="true" aria-label="${esc(m.name)}"><button class="bg" data-a="sclose" aria-label="Закрити"></button>
-    <div class="sh"><span class="grab"></span><div class="shh"><div><div class="ttl">${esc(m.name)}</div><div class="sub">${esc(m.dose_label)} · ${esc(dayLbl)} · план ${planHM(m)}${m.note ? ' · ' + esc(m.note) : ''}</div></div><button class="shx" data-a="sclose" aria-label="Закрити"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>${body}</div></div>`;
+  const keepY = root.querySelector('.sh')?.scrollTop || 0;
+  root.innerHTML = `<div class="ov ${root.firstElementChild ? 'still' : ''}" role="dialog" aria-modal="true" aria-label="${esc(m.name)}"><button class="bg" data-a="sclose" aria-label="Закрити"></button>
+    <div class="sh"><span class="grab"></span><div class="shh"><div><div class="ttl">${esc(m.name)}</div><div class="sub">${m.track_sites ? '' : esc(m.dose_label) + ' · '}${esc(dayLbl)} · план ${planHM(m)}${m.note ? ' · ' + esc(m.note) : ''}</div></div><button class="shx" data-a="sclose" aria-label="Закрити"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>${body}</div></div>`;
+  root.querySelector('.sh').scrollTop = keepY;
 }
 
 // ---------- Мунджаро: самопочуття, вода, сон, вага, активність ----------
@@ -802,30 +863,17 @@ function mjOverview() {
   const today = todayStr(); const m = injMed(); const st = S.settings || {};
   let prog = '', inj = '';
   if (m) {
-    const first = firstInjection(m);
-    const dose = String(st.mj_dose_mg ?? 2.5).replace('.', ',');
-    if (first) {
-      const curMg = Number(st.mj_dose_mg ?? 2.5);
-      let firstAtDose = null; for (const r of S.intakes.values()) if (r.med_id === m.id && r.status === 'taken' && Number(r.dose_mg) === curMg && (!firstAtDose || r.day < firstAtDose)) firstAtDose = r.day;
-      const total = Math.floor((parseYmd(today) - parseYmd(first)) / 604800000) + 1;
-      const w = Math.floor((parseYmd(today) - parseYmd(firstAtDose || first)) / 604800000) + 1;
-      const within = (w - 1) % 4;
-      const bars = [0, 1, 2, 3].map((i) => `<span class="wk ${i < within ? 'past' : i === within ? 'cur' : ''}"><i></i>Т${Math.floor((w - 1) / 4) * 4 + i + 1}</span>`).join('');
-      void bars;
-      prog = `<div class="panel"><div class="row" style="color:var(--ink)"><span style="font-weight:800">Тиждень ${w} на ${dose} мг</span><span style="font-size:12px;color:var(--muted)">загалом тиждень ${total}</span></div>
-        <div class="wks">${bars}</div><p style="font-size:12px">${within === 3 ? 'Кінець 4-тижневого етапу — обговори з лікарем, чи підвищувати дозу.' : 'Підвищення дози — лише після рішення лікаря.'}</p></div>`;
-    } else {
-      const nx = nextDue(m);
-      prog = `<div class="panel"><span style="font-weight:800">Старт програми · ${dose} мг</span><p style="font-size:13px">Перший укол: ${nx ? esc(fmtDay(nx.day, { weekday: 'long', day: 'numeric', month: 'long' })) : '—'}. Після нього тут зʼявиться відлік тижнів.</p></div>`;
-    }
+    prog = dosePanel(m);
     const nx = nextDue(m); const r = S.intakes.get(k(m.id, today));
-    const sug = suggestSite(m); const ls = lastSite(m);
+    const sug = suggestSite(m);
     const when = r && r.status === 'taken' ? `Зроблено сьогодні о ${timeOf(r)}` : nx ? `${fmtDay(nx.day, { weekday: 'long', day: 'numeric', month: 'long' })} · ${planHM(m)}` : '';
     const badge = r ? '' : nx ? (nx.until === 0 ? 'сьогодні' : nx.until === 1 ? 'завтра' : `через ${nx.until} дн.`) : '';
-    inj = `<button class="injbig" ${nx && nx.until === 0 ? `data-a="open" data-id="${m.id}" data-day="${today}"` : 'data-a="noop"'}>
-      <span class="row" style="color:#fff"><span style="text-align:left"><b style="display:block;font-size:16px">${r ? 'Укол' : 'Наступний укол'}</b><small style="color:var(--plum-muted);font-size:13px">${esc(when)}</small></span>${badge ? `<span class="bdg">${badge}</span>` : ''}</span>
+    const lt = takenOf(m).pop();
+    if (lt) inj = `<button class="lastz" data-a="open" data-id="${m.id}" data-day="${lt.day}"><span><small>Останній укол · ${esc(fmtDay(lt.day, { weekday: 'short', day: 'numeric', month: 'long' }))}</small><b>${esc(lt.site || 'зону не вказано')}</b></span><em>Змінити</em></button>`;
+    inj += `<button class="injbig" ${nx && nx.until === 0 ? `data-a="open" data-id="${m.id}" data-day="${today}"` : 'data-a="noop"'}>
+      <span class="row" style="color:#fff"><span style="text-align:left"><b style="display:block;font-size:16px">${r ? 'Укол' : 'Наступний укол'}</b><small style="color:var(--plum-muted);font-size:13px">${esc(when)}${nx && !r ? ' · <b class="lime">' + mgs(mgOn(m, nx.day)) + '</b>' : ''}</small></span>${badge ? `<span class="bdg">${badge}</span>` : ''}</span>
       <span class="sites">${SITES.map((s) => `<i class="${s === sug && !r ? 'on' : ''}">${esc(s.replace('ліворуч', 'Л').replace('праворуч', 'П').replace('ліве', 'Л').replace('праве', 'П'))}</i>`).join('')}</span>
-      <small style="color:var(--plum-muted);font-size:12px;text-align:left">${ls ? 'Минулого разу: ' + esc(ls.site.toLowerCase()) : 'Перший укол — з нього почнеться історія місць'}</small></button>`;
+      <small style="color:var(--plum-muted);font-size:12px;text-align:left">Це порада. Зону вибираєш сама, коли відмічаєш укол.</small></button>`;
   }
   const lb = lastBody('weight_kg');
   const tile = (sub, t, v, s2, viz = '') => `<button class="tile" data-a="mjsub" data-v="${sub}"><span>${t}</span><b>${v}</b><small>${s2}</small>${viz}</button>`;
@@ -1097,6 +1145,7 @@ function openEditor(id) {
 function renderEditor() {
   const e = S.ed; const root = $('#editor-root');
   if (!e) { root.innerHTML = ''; return; }
+  const edMed = e.inj && e.id ? S.meds.find((x) => x.id === e.id && x.track_sites && stepsOf(x).length) : null;
   const seg = (field, opts) => `<div class="seg">${opts.map(([v, l]) => `<button type="button" class="${e[field] === v ? 'on' : ''}" data-a="edset" data-f="${field}" data-v="${v}">${l}</button>`).join('')}</div>`;
   const sel = (field, vals, fmt) => `<select data-ein="${field}">${vals.map((v) => `<option value="${v}" ${Number(e[field]) === v ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>`;
   const sched = e.kind === 'weekly'
@@ -1107,7 +1156,7 @@ function renderEditor() {
     <div class="sh"><span class="grab"></span><div class="shh"><div class="ttl">${e.id ? 'Змінити ліки' : 'Нові ліки'}</div><button class="shx" data-a="edclose" aria-label="Закрити"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <label class="lbl">Назва<input type="text" data-ein="name" value="${esc(e.name)}" placeholder="Напр. Вітамін D"></label>
     <div class="lbl">Тип${seg('inj', [[false, 'Таблетки'], [true, 'Укол']])}</div>
-    <label class="lbl">Дозування<input type="text" data-ein="dose_label" value="${esc(e.dose_label)}" placeholder="Напр. 2 × 50 мг або 1 таблетка"></label>
+    ${edMed ? `<div class="lbl">Доза${doseRowHtml(edMed)}</div>` : `<label class="lbl">Дозування<input type="text" data-ein="dose_label" value="${esc(e.dose_label)}" placeholder="Напр. 2 × 50 мг або 1 таблетка"></label>`}
     ${e.inj ? '' : `<label class="lbl">Варіанти кількості (необовʼязково)<input type="text" inputmode="numeric" data-ein="doses" value="${esc(e.doses)}" placeholder="Напр. 2, 3 — зʼявляться кнопки вибору"></label>`}
     <div class="lbl">Періодичність${seg('kind', [['daily', 'Щодня'], ['weekly', 'Дні тижня'], ['interval', 'Кожні N днів']])}${sched}</div>
     <label class="row">Дата старту<input type="date" data-ein="start_date" value="${esc(e.start_date)}"></label>
@@ -1116,11 +1165,11 @@ function renderEditor() {
     <label class="lbl">Проміжок (необовʼязково)<input type="text" data-ein="window_label" value="${esc(e.window_label)}" placeholder="Напр. 9:00–10:00"></label>
     <label class="lbl">Примітка<input type="text" data-ein="note" value="${esc(e.note)}" placeholder="Напр. після їжі / за 2 год до їжі"></label>
     <div class="lbl">Колір<div class="colors">${COLORS.map((c) => `<button type="button" class="clr ${e.color === c ? 'on' : ''}" style="background:${c}" data-a="edcolor" data-v="${c}" aria-label="Колір"></button>`).join('')}</div></div>
-    <div class="lbl">Залишок (необовʼязково)
-      <div class="opts" style="grid-template-columns:1fr 1fr 1fr"><input type="number" step="0.5" inputmode="decimal" data-ein="stock" value="${esc(e.stock)}" placeholder="скільки є">
-        <select data-ein="unit">${['таб.', 'капс.', 'доз', 'мл', 'шт.'].map((u) => `<option ${e.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select>
-        <input type="number" step="0.5" inputmode="decimal" data-ein="per" value="${esc(e.per)}" placeholder="за раз"></div>
-      <small style="font-weight:500;color:var(--muted)">Скільки зараз є · одиниця · скільки йде за один прийом${e.dosesHint ? '' : ''}. Додаток рахуватиме, на скільки днів вистачить, і нагадає купити за тиждень.</small></div>
+    ${edMed ? '' : `<div class="lbl">Залишок (необовʼязково)
+      <div class="opts three stock"><label>Є зараз<input type="number" step="0.5" inputmode="decimal" data-ein="stock" value="${esc(e.stock)}" placeholder="0"></label>
+        <label>Одиниця<select data-ein="unit">${['таб.', 'капс.', 'доз', 'мл', 'шт.'].map((u) => `<option ${e.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+        <label>За один раз<input type="number" step="0.5" inputmode="decimal" data-ein="per" value="${esc(e.per)}" placeholder="1"></label></div>
+      <small style="font-weight:500;color:var(--muted)">Додаток порахує, на скільки днів вистачить, і нагадає купити за тиждень.</small></div>`}
     <label class="row">Нагадати за${sel('remind', [0, 5, 10, 15, 30, 60], (v) => v ? v + ' хв' : 'у час прийому')}</label>
     ${e.kind !== 'daily' ? `<label class="row">Пропущену дозу можна зробити${sel('late', [0, 1, 2, 3, 4, 5, 6], (v) => v ? 'до ' + v + ' дн. пізніше' : 'не можна')}</label>` : ''}
     <label class="row">Повтор, якщо не відмічено${sel('follow', [0, 10, 15, 30, 60], (v) => v ? 'через ' + v + ' хв' : 'не повторювати')}</label>
@@ -1167,6 +1216,117 @@ async function deleteMed() {
   S.ed = null; renderEditor(); render(); toast('Видалено');
 }
 
+// ---------- доза: панель, рядок у формі, вікно «Нова доза» ----------
+const CHEV = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+const dLong = (d) => fmtDay(d, { day: 'numeric', month: 'long' });
+const dShort = (d) => fmtDay(d, { day: 'numeric', month: 'short' });
+function groupDates(g) {
+  const a = g.taken[0]?.day && g.taken[0].day < g.from ? g.taken[0].day : g.from; const z = g.taken[g.taken.length - 1]?.day;
+  return z && z !== a ? `${dShort(a)} – ${dShort(z)}` : `з ${dShort(a)}`;
+}
+function penHtml(m) {
+  const p = penOf(m); if (!p) return '';
+  return `<div class="pen"><span class="pb">${Array.from({ length: p.all }, (_, i) => `<i class="${i < p.used ? 'u' : ''}"></i>`).join('')}</span><small>${p.left ? `у ручці ${p.left} з ${p.all} доз` : 'ручка закінчилась'}</small></div>`;
+}
+function dosePanel(m) {
+  const today = todayStr(); const gs = doseGroups(m);
+  if (!gs.length) return `<div class="panel dosep"><div class="dtop"><span class="dnow"><small>Доза</small><small>ще не вказана</small></span><button class="btn dnew" data-a="dsnew" data-id="${m.id}">Вказати дозу</button></div></div>`;
+  let ci = 0; gs.forEach((g, i) => { if (g.from <= today) ci = i; }); const cur = gs[ci];
+  const weeks = cur.from <= today ? Math.floor((parseYmd(today) - parseYmd(cur.from)) / 604800000) + 1 : 0;
+  // сходинки: стовпчик = укол, висота = доза; пунктир = ще попереду
+  const H = (v) => Math.round(16 + Number(v) * 4.6);
+  const stairs = gs.map((g, i) => {
+    const cols = g.taken.slice(-12).map((r) => `<i style="height:${H(r.dose_mg ?? g.mg)}px"></i>`).join('') || `<i class="pl" style="height:${H(g.mg)}px"></i>`;
+    return `<div class="sg ${i === ci ? 'cur' : i > ci ? 'plan' : ''}" style="flex:${Math.max(1, Math.min(12, g.taken.length))} 1 0"><span class="cs">${cols}</span><small>${mgn(g.mg)}</small></div>`;
+  }).join('');
+  const rows = [...gs].map((g, i) => ({ g, i })).reverse().map(({ g, i }) => {
+    const tag = i === ci ? '<span class="tagd on">зараз</span>' : i > ci ? '<span class="tagd">далі</span>' : '';
+    const pens = g.steps.filter((x) => x.start_day <= today).length; const nxp = g.from <= today && g.steps.find((x) => x.start_day > today);
+    const sub = i > ci ? `з ${fmtDay(g.from, { weekday: 'short', day: 'numeric', month: 'long' })}` : `${groupDates(g)} · ${nInj(g.taken.length)}${pens > 1 ? ` · ручок: ${pens}` : ''}${nxp ? ` · нова ручка з ${dShort(nxp.start_day)}` : ''}`;
+    return `<button class="mrow mbtn drw" data-a="dsedit" data-id="${g.steps[g.steps.length - 1].id}"><span class="f"><b>${mgs(g.mg)} ${tag}</b><small>${esc(sub)}</small></span>${CHEV}</button>`;
+  }).join('');
+  return `<div class="panel dosep"><div class="dtop"><span class="dnow"><small>Доза зараз</small><b>${mgn(cur.mg)}<i>мг</i></b><small>${weeks ? `${weeks}-й тиждень · ${nInj(cur.taken.length)}` : 'перший укол ' + esc(dLong(cur.from))}</small></span>
+      <button class="btn dnew" data-a="dsnew" data-id="${m.id}">Нова доза</button></div>
+    ${penHtml(m)}
+    <div class="stairs" role="img" aria-label="Дози по уколах: ${esc(gs.map((g) => `${mgs(g.mg)}, ${nInj(g.taken.length)}`).join('; '))}">${stairs}</div>
+    <div class="dlist">${rows}</div></div>`;
+}
+function doseRowHtml(m) {
+  const today = todayStr(); const c = stepOn(m, today); const nx = stepsOf(m).find((d) => d.start_day > today); const p = penOf(m);
+  return `<button type="button" class="doserow" data-a="dsnew" data-id="${m.id}"><b>${mgs(c.dose_mg)}</b><span><small>з ${esc(dLong(c.start_day))}${p ? ` · у ручці ${p.left} з ${p.all}` : ''}</small>${nx ? `<small class="nx">далі ${mgs(nx.dose_mg)} з ${esc(dLong(nx.start_day))}</small>` : ''}</span><em>Змінити</em></button>`;
+}
+function openDose(medId, stepId) {
+  const st = stepId ? (S.doses || []).find((d) => d.id === stepId) : null;
+  const m = S.meds.find((x) => x.id === (st?.med_id || medId)); if (!m) return;
+  const next = nextOpen(m);
+  S.ds = st ? { m, id: st.id, mg: Number(st.dose_mg), next, when: st.start_day === next ? 'next' : 'date', day: st.start_day, pen: st.pen_doses ?? 0, fix: true, first: stepsOf(m)[0].id === st.id, err: '' }
+    : { m, id: null, mg: null, next, when: 'next', day: next, pen: 4, fix: true, err: '' };
+  renderDose();
+}
+const dsDay = (d) => d.when === 'next' ? d.next : d.day;
+// уколи з цієї дати (до наступного кроку), записані з іншою дозою
+function doseConflicts(d) {
+  if (!d.mg || !dsDay(d)) return [];
+  const from = dsDay(d); const end = stepsOf(d.m).find((x) => x.id !== d.id && x.start_day > from)?.start_day;
+  return takenOf(d.m).filter((r) => r.day >= from && (!end || r.day < end) && Number(r.dose_mg) !== d.mg);
+}
+function renderDose() {
+  const d = S.ds; const root = $('#dose-root'); if (!d) { root.innerHTML = ''; return; }
+  const { m } = d; const day = dsDay(d); const today = todayStr(); const cur = mgOn(m, today);
+  const keep = root.querySelector('.sh')?.scrollTop || 0;
+  const cf = doseConflicts(d); const same = !d.id && d.mg === mgOn(m, day || today);
+  const nl = fmtDay(d.next, { weekday: 'short', day: 'numeric', month: 'long' });
+  root.innerHTML = `<div class="ov" role="dialog" aria-modal="true" aria-label="Доза"><button class="bg" data-a="dsclose" aria-label="Закрити"></button>
+    <div class="sh"><span class="grab"></span><div class="shh"><div><div class="ttl">${d.id ? 'Змінити запис про дозу' : 'Нова доза або ручка'}</div><div class="sub">${esc(m.name)} · зараз ${mgs(cur)}</div></div><button class="shx" data-a="dsclose" aria-label="Закрити"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="lbl">Доза, яку призначив лікар<div class="opts three">${MG.map((v) => `<button type="button" class="opt big ${d.mg === v ? 'on' : ''}" data-a="dsmg" data-v="${v}">${mgs(v)}${v === cur ? '<small>зараз</small>' : ''}</button>`).join('')}</div></div>
+    <div class="lbl">Починаю<div class="opts"><button type="button" class="opt ${d.when === 'next' ? 'on' : ''}" data-a="dswhen" data-v="next">З наступного уколу<small>${esc(nl)}</small></button><button type="button" class="opt ${d.when === 'date' ? 'on' : ''}" data-a="dswhen" data-v="date">Інша дата<small>${d.when === 'date' && d.day ? esc(fmtDay(d.day, { weekday: 'short', day: 'numeric', month: 'long' })) : 'раніше чи пізніше'}</small></button></div></div>
+    ${d.when === 'date' ? `<label class="row">Перший укол на цій дозі<input type="date" data-dsday value="${esc(d.day)}"></label>` : ''}
+    <div class="nrow"><span>Доз у новій ручці<small>${d.pen ? 'рахуватиму залишок' : 'не рахувати'}</small></span><span class="stp"><button type="button" data-a="dspen" data-v="-1" aria-label="Менше" ${d.pen ? '' : 'disabled'}>−</button><b>${d.pen || '—'}</b><button type="button" data-a="dspen" data-v="1" aria-label="Більше" ${d.pen >= 12 ? 'disabled' : ''}>+</button></span></div>
+    ${cf.length ? `<div class="late inl"><b>З цієї дати вже є ${nInj(cf.length)} з іншою дозою</b><span>${esc(cf.map((r) => `${dShort(r.day)}: ${mgs(r.dose_mg ?? 0)}`).join(', '))}</span><div class="nrow"><span>Виправити на ${mgs(d.mg)}</span><button type="button" class="sw" role="switch" aria-checked="${d.fix}" data-a="dsfix" aria-label="Виправити ці уколи"></button></div></div>` : ''}
+    ${d.err ? `<div class="err">${esc(d.err)}</div>` : ''}
+    <button class="btn" data-a="dssave" ${d.mg && day ? '' : 'disabled'}>${!d.mg ? 'Вибери дозу' : !day ? 'Вибери дату' : `${same ? 'Нова ручка ' : ''}${mgs(d.mg)} з ${esc(dLong(day))}`}</button>
+    ${d.id && !d.first ? `<button class="btn link" data-a="dsdel">${d.confirmDel ? 'Прибрати? Уколи лишаться зі своїми дозами. Натисни ще раз' : 'Прибрати цей запис'}</button>` : ''}
+    </div></div>`;
+  root.querySelector('.sh').scrollTop = keep;
+}
+async function saveStep(row, id) {
+  const q = id ? sb.from('dose_steps').update(row).eq('id', id) : sb.from('dose_steps').upsert(row, { onConflict: 'med_id,start_day' });
+  const { data, error } = await q.select().single();
+  if (error) { toast('Не вдалося зберегти дозу: ' + error.message); return null; }
+  S.doses = (S.doses || []).filter((d) => d.id !== data.id).concat(data);
+  return data;
+}
+async function saveDose() {
+  const d = S.ds; const day = dsDay(d); if (!d.mg || !day || d.busy) return;
+  if (stepsOf(d.m).some((x) => x.id !== d.id && x.start_day === day) && d.id) { d.err = 'На цю дату вже є інший запис'; return renderDose(); }
+  if (d.id && !d.first && day <= stepsOf(d.m)[0].start_day) { d.err = 'Дата має бути після першої дози'; return renderDose(); }
+  d.busy = true; const cf = d.fix ? doseConflicts(d) : [];
+  const ok = await saveStep({ med_id: d.m.id, dose_mg: d.mg, start_day: day, pen_doses: d.pen || null }, d.id);
+  if (!ok) { d.busy = false; return; }
+  for (const r of cf) await saveIntake(d.m, r.day, { status: r.status, taken_at: r.taken_at, dose: r.dose ?? null, site: r.site ?? null, note: r.note ?? null, source: r.source, dose_mg: d.mg });
+  S.ds = null; renderDose(); if (S.ed) renderEditor(); render(); toast(`${mgs(d.mg)} з ${dLong(day)} — збережено`);
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-a]'); if (!el || !el.dataset.a.startsWith('ds')) return;
+  const a = el.dataset.a, v = el.dataset.v, d = S.ds;
+  if (a === 'dsnew') return openDose(el.dataset.id);
+  if (a === 'dsedit') return openDose(null, el.dataset.id);
+  if (!d) return;
+  d.err = '';
+  if (a === 'dsclose') { S.ds = null; renderDose(); return; }
+  if (a === 'dssave') return saveDose();
+  if (a === 'dsdel') {
+    if (!d.confirmDel) { d.confirmDel = true; return renderDose(); }
+    return sb.from('dose_steps').delete().eq('id', d.id).then(({ error }) => { if (error) { d.err = 'Не вдалося прибрати'; return renderDose(); } S.doses = S.doses.filter((x) => x.id !== d.id); S.ds = null; renderDose(); if (S.ed) renderEditor(); render(); toast('Запис про дозу прибрано'); });
+  }
+  if (a === 'dsmg') d.mg = Number(v);
+  else if (a === 'dswhen') { if (v === 'date' && d.when !== 'date') d.day = d.day || d.next; d.when = v; }
+  else if (a === 'dspen') d.pen = Math.max(0, Math.min(12, d.pen + Number(v)));
+  else if (a === 'dsfix') d.fix = !d.fix;
+  renderDose();
+});
+document.addEventListener('change', (e) => { if (e.target.dataset && 'dsday' in e.target.dataset && S.ds) { S.ds.day = e.target.value; renderDose(); } });
+
 // ---------- swipe down to close sheets ----------
 let drag = null;
 document.addEventListener('touchstart', (e) => {
@@ -1200,7 +1360,7 @@ document.addEventListener('touchend', () => {
 // ---------- свайп картки вправо = «Прийняла» ----------
 let cs = null;
 document.addEventListener('touchstart', (e) => {
-  const card = e.target.closest('.card[data-swipe]'); if (!card || S.sheet || S.ed || S.quick) return;
+  const card = e.target.closest('.card[data-swipe]'); if (!card || S.sheet || S.ed || S.ds || S.quick) return;
   const t = e.touches[0]; cs = { card, id: card.dataset.swipe, x: t.clientX, y: t.clientY, dx: 0, on: false };
 }, { passive: true });
 document.addEventListener('touchmove', (e) => {
@@ -1227,7 +1387,7 @@ function goBack() {
 }
 let sw = null;
 document.addEventListener('touchstart', (e) => {
-  if (S.sheet || S.ed || S.quick || !canGoBack()) return;
+  if (S.sheet || S.ed || S.ds || S.quick || !canGoBack()) return;
   if (e.target.closest('input,textarea,select,.sh,.card[data-swipe]')) return;
   const t = e.touches[0]; sw = { x: t.clientX, y: t.clientY, dx: 0, on: false, edge: t.clientX < 40 };
 }, { passive: true });
@@ -1282,7 +1442,7 @@ document.addEventListener('click', async (e) => {
   else if (a === 'qsite') { S.quick.site = el.dataset.v; renderQuick(); }
   else if (a === 'qtake') {
     const { m, day } = S.quick; const now = new Date(); const dose = el.dataset.v ? Number(el.dataset.v) : null;
-    await saveIntake(m, day, { status: 'taken', taken_at: now.toISOString(), dose, site: m.track_sites ? S.quick.site : null, dose_mg: m.track_sites ? Number(S.settings?.mj_dose_mg ?? 2.5) : null, note: null });
+    await saveIntake(m, day, { status: 'taken', taken_at: now.toISOString(), dose, site: m.track_sites ? S.quick.site : null, dose_mg: m.track_sites ? mgOn(m, day) : null, note: null });
     let msg = `Відмічено о ${hm(now)}` + (dose ? ` · ${dose} таб.` : '') + (m.track_sites ? ` · ${S.quick.site}` : '');
     if (/до їжі/.test(m.note || '')) msg += `. Їсти можна з ${addMin(hm(now), 120)}`;
     quickDone(msg);
@@ -1336,14 +1496,18 @@ document.addEventListener('click', async (e) => {
   else if (a === 'sdel') { const { m, day } = sh; S.sheet = null; renderSheet(); await deleteIntake(m, day); toast(`${m.name}: відмітку скасовано`); }
   else if (a === 'sdose') { sh.dose = Number(el.dataset.v); renderSheet(); }
   else if (a === 'ssite') { sh.site = el.dataset.v; renderSheet(); }
-  else if (a === 'smg') { sh.mg = Number(el.dataset.v); renderSheet(); }
+  else if (a === 'ssitefix') { const r = S.intakes.get(k(sh.m.id, sh.day)); if (r && r.site !== el.dataset.v) await fixSite(sh.m, r, el.dataset.v); }
+  else if (a === 'smg') { sh.mg = Number(el.dataset.v); sh.mgStep = !takenOf(sh.m).some((r) => r.day > sh.day); renderSheet(); }
+  else if (a === 'smgopen') { sh.mgOpen = !sh.mgOpen; renderSheet(); }
+  else if (a === 'smgstep') { sh.mgStep = el.dataset.v === '1'; renderSheet(); }
   else if (a === 'smode') { sh.mode = el.dataset.v; if (sh.mode === 'custom' && !sh.time) sh.time = hm(new Date()); renderSheet(); }
   else if (a === 'ssave') {
     const { m, day } = sh; const t = sh.mode === 'now' ? hm(new Date()) : (sh.time || planHM(m));
-    const actual = sh.late ? todayStr() : day;
+    const prev = S.intakes.get(k(m.id, day));
+    const actual = prev?.taken_at ? ymd(new Date(prev.taken_at)) : sh.late ? (sh.mode === 'custom' && t > hm(new Date()) ? shiftDay(todayStr(), -1) : todayStr()) : day;
     S.sheet = null; renderSheet();
     await saveIntake(m, day, { status: 'taken', taken_at: sh.late && sh.mode === 'now' ? new Date().toISOString() : takenAtFor(actual, t), dose: m.dose_options?.length ? sh.dose : null, site: m.track_sites ? sh.site : null, dose_mg: m.track_sites ? sh.mg : null, note: sh.note.trim() || null });
-    if (m.track_sites && sh.mg && Number(sh.mg) !== Number(S.settings?.mj_dose_mg)) updateSettings({ mj_dose_mg: sh.mg });
+    if (m.track_sites && sh.mgStep && Number(sh.mg) !== mgOn(m, day)) await saveStep({ med_id: m.id, dose_mg: Number(sh.mg), start_day: day, pen_doses: null });
     toast(`${m.name} — відмічено о ${t}`);
   }
   else if (a === 'sskip') {
@@ -1381,7 +1545,7 @@ document.addEventListener('submit', async (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (S.ed) { S.ed = null; renderEditor(); } else if (S.sheet) { S.sheet = null; renderSheet(); } else if (S.quick) { S.quick = null; renderQuick(); }
+  if (S.ds) { S.ds = null; renderDose(); } else if (S.ed) { S.ed = null; renderEditor(); } else if (S.sheet) { S.sheet = null; renderSheet(); } else if (S.quick) { S.quick = null; renderQuick(); }
 });
 async function takePending() {
   try {
@@ -1424,7 +1588,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   else if (ev === 'INITIAL_SESSION' && !booted) { booted = true; boot(session); }
 });
 
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 // ---- тема: light / dark / auto ----
 const THEME_KEY = 'moi-liky-theme';
 const getTheme = () => { try { return localStorage.getItem(THEME_KEY) || 'light'; } catch (_) { return 'light'; } };
@@ -1446,7 +1610,7 @@ if ('serviceWorker' in navigator) {
   // коли встановилась нова версія — один раз перезавантажити сторінку
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloaded || S.sheet || S.ed || S.quick) return; reloaded = true; location.reload();
+    if (reloaded || S.sheet || S.ed || S.ds || S.quick) return; reloaded = true; location.reload();
   });
 }
 

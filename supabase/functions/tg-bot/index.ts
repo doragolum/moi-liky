@@ -57,11 +57,37 @@ async function notify(c: Ctx, cls: "main" | "extra" | "summary", push: Record<st
   return n;
 }
 
-function pushPayload(m: Med, day: string, followup: boolean) {
+// ---------- доза уколу: крок dose_steps, що діє на цей день ----------
+type Step = { dose_mg: number; start_day: string; pen_doses: number | null };
+async function stepsOf(m: Med): Promise<Step[]> {
+  if (!m.track_sites) return [];
+  const { data } = await sb.from("dose_steps").select("dose_mg, start_day, pen_doses").eq("med_id", m.id).order("start_day");
+  return (data ?? []) as Step[];
+}
+const mgText = (v: number) => String(Number(v)).replace(".", ",") + " мг";
+async function doseFor(m: Med, day: string): Promise<{ mg: number; fresh: boolean } | null> {
+  const st = await stepsOf(m); if (!st.length) return null;
+  let i = 0; st.forEach((x, j) => { if (x.start_day <= day) i = j; });
+  // початок періоду з тією самою дозою (нова ручка на тій самій дозі — не «нова доза»)
+  let a = i; while (a > 0 && Number(st[a - 1].dose_mg) === Number(st[i].dose_mg)) a--;
+  let fresh = false;
+  if (a > 0 && st[i].start_day <= day) {
+    const { data } = await sb.from("intakes").select("id").eq("med_id", m.id).eq("status", "taken").gte("day", st[a].start_day).lt("day", day).limit(1);
+    fresh = !data?.length;
+  }
+  return { mg: Number(st[i].dose_mg), fresh };
+}
+async function doseText(m: Med, day: string) {
+  const d = await doseFor(m, day);
+  return d ? mgText(d.mg) + (d.fresh ? " (нова доза)" : "") : m.dose_label;
+}
+
+async function pushPayload(m: Med, day: string, followup: boolean) {
   const plan = m.plan_time.slice(0, 5);
+  const dose = await doseText(m, day);
   return {
     title: followup ? `Ще не відмічено: ${m.name}` : `${m.name} · ${plan}`,
-    body: followup ? `План був о ${plan}. Натисни, щоб відмітити.` : `${m.dose_label}${m.note ? " · " + m.note : ""}`,
+    body: followup ? `${m.track_sites ? dose + " · " : ""}План був о ${plan}. Натисни, щоб відмітити.` : `${dose}${m.note ? " · " + m.note : ""}`,
     tag: `${m.id}|${day}`,
     url: `${APP_URL}?q=${m.id}&d=${day}${followup ? "&f=1" : ""}`,
   };
@@ -118,15 +144,17 @@ async function suggestSite(medId: string) {
 
 async function reminderPayload(m: Med, day: string, followup: boolean) {
   const plan = m.plan_time.slice(0, 5);
+  const dose = await doseText(m, day);
   let text = followup
-    ? `Ти ще не відмітила <b>${esc(m.name)}</b> (план ${plan}). Уже ${m.track_sites ? "зробила" : "випила"}?`
-    : `<b>${esc(m.name)}</b> · ${plan}\n${esc(m.dose_label)}${m.note ? " · " + esc(m.note) : ""}`;
+    ? `Ти ще не відмітила <b>${esc(m.name)}</b>${m.track_sites ? " · " + esc(dose) : ""} (план ${plan}). Уже ${m.track_sites ? "зробила" : "випила"}?`
+    : `<b>${esc(m.name)}</b> · ${plan}\n${esc(dose)}${m.note ? " · " + esc(m.note) : ""}`;
   const rows: unknown[][] = [];
   if (m.track_sites) {
     const site = await suggestSite(m.id);
-    text += `\nРекомендоване місце: <b>${esc(site.toLowerCase())}</b>`;
-    rows.push([{ text: `Зробила · ${site}`, callback_data: `t|${m.id}|${day}|` }]);
-    rows.push([{ text: "Інше місце — в додатку", url: APP_URL }]);
+    text += `\nПорада: <b>${esc(site.toLowerCase())}</b>. Натисни зону, куди вколола:`;
+    // порожнє 4-те поле — кількість таблеток, 5-те — номер зони
+    const btn = (z: string) => ({ text: z === site ? `✓ ${z}` : z, callback_data: `t|${m.id}|${day}||${SITES.indexOf(z)}` });
+    rows.push([btn(SITES[0]), btn(SITES[1])], [btn(SITES[2]), btn(SITES[3])]);
   } else if (m.dose_options?.length) {
     rows.push(m.dose_options.map((n) => ({ text: `Прийняла · ${n} таб.`, callback_data: `t|${m.id}|${day}|${n}` })));
   } else {
@@ -145,6 +173,15 @@ function dailyUse(m: Med) {
   return per;
 }
 async function stockInfo(m: Med) {
+  if (m.track_sites) {
+    // ручка: доз усього мінус уколи з її початку; якщо наступний крок уже заплановано — не нагадуємо
+    const today = new Date().toISOString().slice(0, 10); const st = await stepsOf(m);
+    const cur = st.filter((x) => x.start_day <= today).pop();
+    if (!cur?.pen_doses || st.some((x) => x.start_day > today)) return null;
+    const { data } = await sb.from("intakes").select("id").eq("med_id", m.id).eq("status", "taken").gte("day", cur.start_day);
+    const left = Math.max(0, cur.pen_doses - (data?.length ?? 0));
+    return { left, daysLeft: left > 1 ? 99 : left * 7 };
+  }
   if (m.stock_count == null) return null;
   let q = sb.from("intakes").select("dose, taken_at").eq("med_id", m.id).eq("status", "taken");
   if (m.stock_set_at) q = q.gte("taken_at", m.stock_set_at);
@@ -269,7 +306,7 @@ async function tick() {
         await sb.from("reminders_log").upsert({ med_id: m.id, day: L.day, kind: "remind" }, { onConflict: "med_id,day,kind", ignoreDuplicates: true });
       }
       const p = await reminderPayload(m, L.day, kind === "followup");
-      sent += await notify(C, kind === "followup" ? "extra" : "main", pushPayload(m, L.day, kind === "followup"), { parse_mode: "HTML", ...p });
+      sent += await notify(C, kind === "followup" ? "extra" : "main", await pushPayload(m, L.day, kind === "followup"), { parse_mode: "HTML", ...p });
     }
 
     // пропущені дози, які ще можна зробити (late_window_days) — одне нагадування на день у плановий час
@@ -305,7 +342,7 @@ async function tick() {
       const m = (meds as Med[]).find((x) => x.id === s.med_id);
       if (!m) continue;
       const p = await reminderPayload(m, s.day, true);
-      sent += await notify(C, "extra", pushPayload(m, s.day, true), { parse_mode: "HTML", ...p });
+      sent += await notify(C, "extra", await pushPayload(m, s.day, true), { parse_mode: "HTML", ...p });
     }
 
     // «можна їсти» через 2 год після ліків «до їжі»
@@ -330,7 +367,7 @@ async function tick() {
         const { data: recent } = await sb.from("reminders_log").select("id").eq("med_id", m.id).eq("kind", "stock").gte("day", since).limit(1);
         if (recent?.length) continue;
         await sb.from("reminders_log").upsert({ med_id: m.id, day: L.day, kind: "stock" }, { onConflict: "med_id,day,kind", ignoreDuplicates: true });
-        const msg = `${m.name}: залишилось ${fmtNum(st.left)} ${m.stock_unit} — приблизно на ${Math.max(0, Math.floor(st.daysLeft))} дн. Час купити.`;
+        const msg = m.track_sites ? `${m.name}: ${st.left ? "у ручці лишилась 1 доза" : "ручка закінчилась. Відміть нову в додатку"}.` : `${m.name}: залишилось ${fmtNum(st.left)} ${m.stock_unit} — приблизно на ${Math.max(0, Math.floor(st.daysLeft))} дн. Час купити.`;
         sent += await notify(C, "extra", { title: "Закінчуються ліки", body: msg, tag: `stock|${m.id}`, url: APP_URL }, { text: msg });
       }
     }
@@ -394,7 +431,7 @@ async function onMessage(msg: any) {
 
 async function onCallback(cq: any) {
   const chatId = cq.message?.chat?.id as number;
-  const [act, medId, day, doseStr] = String(cq.data ?? "").split("|");
+  const [act, medId, day, doseStr, zoneStr] = String(cq.data ?? "").split("|");
   const st = await userByChat(chatId);
   if (!st) { await tg("answerCallbackQuery", { callback_query_id: cq.id, text: "Немає доступу" }); return; }
   if (act === "c") {
@@ -436,12 +473,12 @@ async function onCallback(cq: any) {
 
   if (act === "t") {
     const now = new Date();
-    const site = m.track_sites ? await suggestSite(m.id) : null;
+    const site = m.track_sites ? SITES[Number(zoneStr || NaN)] ?? await suggestSite(m.id) : null;
     const dose = doseStr ? Number(doseStr) : null;
-    const dose_mg = m.track_sites ? st.mj_dose_mg ?? null : null;
+    const dose_mg = m.track_sites ? (await doseFor(m as Med, day))?.mg ?? st.mj_dose_mg ?? null : null;
     const { error } = await sb.from("intakes").insert({ user_id: st.user_id, med_id: m.id, day, status: "taken", taken_at: now.toISOString(), dose, dose_mg, site, source: "telegram" });
     if (error) { await tg("answerCallbackQuery", { callback_query_id: cq.id, text: "Помилка, спробуй у додатку" }); return; }
-    let line = `✅ Відмічено о ${L.hm}` + (dose ? ` · ${dose} таб.` : "") + (site ? ` · ${esc(site)}` : "");
+    let line = `✅ Відмічено о ${L.hm}` + (dose ? ` · ${dose} таб.` : "") + (dose_mg ? ` · ${mgText(dose_mg)}` : "") + (site ? ` · ${esc(site)}` : "");
     if (/до їжі/.test(m.note ?? "")) line += `\nЇсти можна з ${fromMin(L.min + 120)}`;
     await finish(line, "Відмічено");
     return;
@@ -467,7 +504,7 @@ Deno.serve(async (req) => {
       const { data: m } = await sb.from("meds").select("*").eq("name", url.searchParams.get("name") ?? "").maybeSingle();
       const { data } = await sb.from("push_subscriptions").select("id, endpoint, p256dh, auth");
       if (!m) return Response.json({ error: "no med" });
-      const n = await pushTo(data ?? [], pushPayload(m as Med, local("Europe/Amsterdam").day, false));
+      const n = await pushTo(data ?? [], await pushPayload(m as Med, local("Europe/Amsterdam").day, false));
       return Response.json({ delivered: n });
     }
     if (action === "testsummary") {
